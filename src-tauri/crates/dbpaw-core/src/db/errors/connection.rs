@@ -14,6 +14,8 @@ pub fn conn_failed_error(e: &dyn std::fmt::Display) -> AppError {
          https://www.oracle.com/database/technologies/instant-client/downloads.html \
          and add the directory containing libclntsh to your library path \
          (macOS: DYLD_LIBRARY_PATH; Linux: LD_LIBRARY_PATH)"
+    } else if lower.contains("certificate validation failed") {
+        "hint: verify the server hostname, certificate chain and trusted CA in the client trust store"
     } else if lower.contains("handshake")
         || lower.contains("fatal alert")
         || lower.contains("tls")
@@ -65,6 +67,16 @@ mod tests {
         assert!(msg.contains("Oracle Instant Client is not installed"));
         assert!(msg.contains("DYLD_LIBRARY_PATH"));
         assert!(!msg.contains("TLS/SSL handshake failed"));
+    }
+
+    #[test]
+    fn jdbc_certificate_hint_requires_certificate_evidence() {
+        let error =
+            conn_failed_error(&"JDBC: TLS certificate validation failed. SQLState 08S01 (0)");
+        assert!(error.to_string().contains("trusted CA"));
+        assert!(!conn_failed_error(&"JDBC: SQLState 08S01 (0)")
+            .to_string()
+            .contains("trusted CA"));
     }
 
     #[test]

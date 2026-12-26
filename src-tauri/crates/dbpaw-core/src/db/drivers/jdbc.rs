@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod docker_tests;
 mod downloads;
 pub mod manager;
 
@@ -91,12 +93,7 @@ impl JdbcDriver {
         )
         .await
         .map_err(|_| conn_failed_error(&"JDBC connection timed out"))?
-        .map_err(|e| {
-            conn_failed_error(&format!(
-                "JDBC startup failed (check Java 17+ and driver): {}",
-                e.message()
-            ))
-        })?;
+        .map_err(|e| conn_failed_error(&format!("JDBC connection failed: {}", e.message())))?;
         if !ready {
             return Err(conn_failed_error(&"JDBC initialization failed"));
         }

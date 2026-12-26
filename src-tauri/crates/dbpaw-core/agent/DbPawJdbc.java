@@ -69,6 +69,14 @@ class DbPawJdbc {
         String detail = e instanceof SQLException sql
             ? "SQLState " + sql.getSQLState() + " (" + sql.getErrorCode() + ")"
             : e.getClass().getSimpleName();
+        Throwable cause = e;
+        for (int depth = 0; cause != null && depth < 16; depth++, cause = cause.getCause()) {
+            if (cause instanceof java.security.cert.CertificateException
+                    || cause instanceof java.security.cert.CertPathBuilderException
+                    || cause instanceof java.security.cert.CertPathValidatorException) {
+                return Map.of("connectionFailure", "TLS certificate validation failed. " + detail);
+            }
+        }
         if (e instanceof SQLException sql && Objects.toString(sql.getSQLState(), "").startsWith("08")) {
             return Map.of("connectionFailure", detail);
         }

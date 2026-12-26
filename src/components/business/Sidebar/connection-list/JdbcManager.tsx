@@ -13,7 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/errors";
-import { jdbcPresets } from "@/lib/jdbc-presets";
+import jdbcPresets from "@/lib/jdbc-presets.json";
 import { jdbcApi } from "@/services/api/jdbc";
 import { isTauri } from "@/services/platform";
 import type {

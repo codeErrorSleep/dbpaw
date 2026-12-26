@@ -63,6 +63,20 @@ cleanup_it_containers() {
   fi
 }
 
+if [[ "${it_db}" == jdbc ]]; then
+  if [[ "${it_reuse_local_db}" == 1 ]]; then
+    echo "[jdbc] Requires disposable Docker containers. Unset IT_REUSE_LOCAL_DB." >&2
+    exit 1
+  fi
+  # Restrict the exit trap to this run even if a caller supplied a broad prefix.
+  it_container_prefix="dbpaw-jdbc-$$-${RANDOM}-"
+  export IT_CONTAINER_PREFIX="${it_container_prefix}"
+  trap cleanup_it_containers EXIT
+  cargo test --manifest-path src-tauri/Cargo.toml -p dbpaw-core --lib \
+    db::drivers::jdbc::docker_tests:: -- --ignored --nocapture --test-threads=1
+  exit 0
+fi
+
 cleanup_it_containers
 trap cleanup_it_containers EXIT
 
@@ -216,7 +230,7 @@ case "${it_db}" in
     run_db2
     ;;
   *)
-    echo "[error] Invalid IT_DB='${it_db}'. Expected one of: proxy|mysql|starrocks|doris|mariadb|postgres|clickhouse|mssql|duckdb|sqlite|oracle|redis|elasticsearch|mongodb|cassandra|db2|all"
+    echo "[error] Invalid IT_DB='${it_db}'. Expected one of: jdbc|proxy|mysql|starrocks|doris|mariadb|postgres|clickhouse|mssql|duckdb|sqlite|oracle|redis|elasticsearch|mongodb|cassandra|db2|all"
     exit 1
     ;;
 esac

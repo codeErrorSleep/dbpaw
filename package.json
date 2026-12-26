@@ -21,7 +21,7 @@
     "test:sql-editor:coverage": "bash ./scripts/check-sql-editor-coverage.sh",
     "test:service": "bash ./scripts/test-service.sh",
     "test:e2e:mock": "playwright test",
-    "test:e2e:mock:p0": "playwright test connection-lifecycle sql-editor datagrid metadata-panel saved-queries",
+    "test:e2e:mock:p0": "playwright test jdbc-manager connection-lifecycle sql-editor datagrid metadata-panel saved-queries",
     "test:e2e:mock:p1": "playwright test mongodb-browser redis-browser elasticsearch create-table tab-management connection-context-menu mock-flows",
     "test:e2e:mock:p2": "playwright test settings keyboard-shortcuts",
     "test:rust:unit": "cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib",

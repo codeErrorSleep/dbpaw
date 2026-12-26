@@ -165,7 +165,12 @@ pub fn save(id: &str, profile: Profile, replace: bool) -> Result<(), AppError> {
     store(&root()?, id, profile, replace)
 }
 
-fn store(root: &Path, id: &str, profile: Profile, replace: bool) -> Result<(), AppError> {
+pub(super) fn store(
+    root: &Path,
+    id: &str,
+    profile: Profile,
+    replace: bool,
+) -> Result<(), AppError> {
     validate_id(id)?;
     if !profile.url.starts_with("jdbc:")
         || profile.url.len() < 7

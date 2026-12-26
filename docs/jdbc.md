@@ -74,3 +74,15 @@ H2_JAR=/path/to/h2-2.3.232.jar cargo test --manifest-path src-tauri/Cargo.toml -
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml -p dbpaw-core --lib managed_runtime_and_maven_roundtrip -- --ignored --test-threads=1
 ```
+
+### 四库 Docker 回归
+
+```sh
+IT_DB=jdbc bun run test:integration
+```
+
+需要本机 Docker、JDK 17+ 和 Maven Central 网络访问。测试按顺序启动 MySQL 8.4、MariaDB 11、PostgreSQL 16 和 SQL Server 2022 Developer，最后一项在 ARM 主机上需要支持运行 linux/amd64 镜像。测试只使用临时容器，端口随机绑定到 127.0.0.1，不支持 IT_REUSE_LOCAL_DB=1。
+
+测试与驱动管理中心共用 `src/lib/jdbc-presets.json`。每个用例下载预设 JAR，在临时目录保存配置，再检查连接、增删改查、主外键、索引、分页排序、中文、NULL、大整数精度、SQL 出错后的会话和关闭行为。
+
+SQL Server 用例先确认默认配置拒绝容器的自签名证书，再仅对临时容器设置 `trustServerCertificate=true` 执行读写。遇到证书校验失败时，请检查主机名、证书链和 Java 信任库。单独的 SQLState 08S01 不能确定故障原因。

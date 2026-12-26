@@ -16,7 +16,8 @@ Quick reference:
 - `bun run test:rust:unit` - Run Rust unit tests (`cargo test --workspace --lib`)
 - `bun run test:integration` - Run database integration tests (requires Docker)
   - `IT_DB=mysql bun run test:integration` - Test specific database
-  - `IT_DB=all bun run test:integration` - Test all databases
+  - `IT_DB=jdbc bun run test:integration` - Run the opt-in [four-database JDBC suite](jdbc.md) with Docker, Maven Central and JDK 17+
+  - `IT_DB=all bun run test:integration` - Run the native database suites
   - `IT_REUSE_LOCAL_DB=1` - Reuse existing local database containers
 - `bun run test:smoke` - Quick validation (typecheck, lint, unit tests)
 - `bun run test:ci` - Full CI test suite
