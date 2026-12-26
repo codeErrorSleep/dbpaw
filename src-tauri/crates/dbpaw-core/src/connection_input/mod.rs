@@ -175,6 +175,10 @@ pub fn normalize_connection_form(mut form: ConnectionForm) -> Result<ConnectionF
         proxy.host = proxy.host.trim().to_string();
         proxy.username = proxy.username.trim().to_string();
     }
+    // Saved profiles use the local store's zero sentinel for absent ports.
+    if form.driver.eq_ignore_ascii_case("jdbc") {
+        form.port = None;
+    }
     validate_port_range("port", form.port)?;
     validate_port_range("ssh port", form.ssh_port)?;
 
@@ -206,6 +210,9 @@ pub fn normalize_connection_form(mut form: ConnectionForm) -> Result<ConnectionF
 
     crate::network::validate_proxy(&form)?;
 
+    if driver == "jdbc" {
+        crate::db::drivers::jdbc::profile_id(&form)?;
+    }
     if matches!(driver.as_str(), "sqlite" | "duckdb") {
         if form.file_path.is_none() {
             return Err(AppError::validation("file path cannot be empty"));

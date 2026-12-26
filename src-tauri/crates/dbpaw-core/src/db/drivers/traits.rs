@@ -25,6 +25,9 @@ bitflags! {
 
 #[async_trait]
 pub trait DatabaseDriver: Send + Sync {
+    fn can_replay_after_disconnect(&self) -> bool {
+        true
+    }
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::empty()
     }

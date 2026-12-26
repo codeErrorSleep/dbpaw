@@ -7,6 +7,7 @@ pub mod clickhouse;
 ))]
 pub mod db2;
 pub mod duckdb;
+pub mod jdbc;
 pub mod mongodb;
 pub mod mssql;
 pub mod mysql;
@@ -27,6 +28,7 @@ pub(crate) use crate::db::sql::splitter::{
     skip_double_quote, skip_line_comment, skip_single_quote, split_sql_statements,
     strip_trailing_statement_terminator,
 };
+pub(crate) use registry::uses_fixed_catalog;
 pub use registry::{connect, is_mysql_family_driver};
 pub use traits::{
     DatabaseDriver, DriverCapabilities, DriverResult, EventDriver, ForeignKeyDriver, PackageDriver,

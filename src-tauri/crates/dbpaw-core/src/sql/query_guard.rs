@@ -540,7 +540,7 @@ pub fn apply_default_limit(sql: &str, driver: Option<&str>) -> String {
 
 pub fn prepare_query(sql: &str, driver: Option<&str>) -> PreparedQuery {
     let normalized = normalize_for_guard(sql);
-    if normalized.is_empty() {
+    if normalized.is_empty() || driver == Some("jdbc") {
         return PreparedQuery {
             original_sql: sql.to_string(),
             executed_sql: sql.to_string(),

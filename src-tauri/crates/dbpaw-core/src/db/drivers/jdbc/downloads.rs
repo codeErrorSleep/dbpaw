@@ -1,0 +1,254 @@
+use super::manager::{io_error, managed_java, version};
+use crate::error::AppError;
+use reqwest::Client;
+use sha2::{Digest, Sha256};
+use std::{fs, io::Cursor, path::Path, time::Duration};
+
+fn client() -> Result<Client, AppError> {
+    Client::builder()
+        .https_only(true)
+        .user_agent("DbPaw JDBC manager")
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| AppError::internal(e.to_string()))
+}
+
+async fn get(client: &Client, url: &str, max: usize) -> Result<Vec<u8>, AppError> {
+    let mut response =
+        client.get(url).send().await.map_err(|e| {
+            AppError::internal(format!("JDBC download failed: {}", e.without_url()))
+        })?;
+    if !response.status().is_success() {
+        return Err(AppError::internal(format!(
+            "JDBC download HTTP {}",
+            response.status()
+        )));
+    }
+    let mut data = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| AppError::internal("JDBC download interrupted"))?
+    {
+        if data.len() + chunk.len() > max {
+            return Err(AppError::validation("Download exceeds size limit"));
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
+}
+
+fn maven_path(coordinate: &str) -> Result<String, AppError> {
+    let parts: Vec<_> = coordinate.split(':').collect();
+    let [group, artifact, version] = parts.as_slice() else {
+        return Err(AppError::validation("Expected group:artifact:version"));
+    };
+    if parts.iter().any(|s| {
+        s.is_empty()
+            || s.len() > 128
+            || s.starts_with('.')
+            || s.ends_with('.')
+            || s.contains("..")
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    }) {
+        return Err(AppError::validation("Invalid Maven coordinate"));
+    }
+    Ok(format!(
+        "{}/{artifact}/{version}/{artifact}-{version}.jar",
+        group.replace('.', "/")
+    ))
+}
+
+pub(super) async fn maven(root: &Path, coordinate: &str) -> Result<String, AppError> {
+    let path = maven_path(coordinate)?;
+    let url = format!("https://repo.maven.apache.org/maven2/{path}");
+    let client = client()?;
+    // Maven Central publishes SHA-1 sidecars even for artifacts without SHA-256.
+    // HTTPS authenticates the repository. The sidecar detects incomplete files.
+    let checksum = get(&client, &format!("{url}.sha1"), 512).await?;
+    let expected = String::from_utf8_lossy(&checksum)
+        .trim()
+        .to_ascii_lowercase();
+    let name = format!("maven/{path}");
+    let target = root.join(&name);
+    if target.is_file() && target.metadata().map_err(io_error)?.len() <= 128 * 1024 * 1024 {
+        let cached = fs::read(&target).map_err(io_error)?;
+        if format!("{:x}", sha1::Sha1::digest(&cached)) == expected {
+            return Ok(name);
+        }
+    }
+    let data = get(&client, &url, 128 * 1024 * 1024).await?;
+    if format!("{:x}", sha1::Sha1::digest(&data)) != expected || !data.starts_with(b"PK\x03\x04") {
+        return Err(AppError::validation(
+            "Invalid Maven JAR or checksum mismatch",
+        ));
+    }
+    let parent = target.parent().unwrap();
+    fs::create_dir_all(parent).map_err(io_error)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
+    std::io::Write::write_all(&mut temp, &data).map_err(io_error)?;
+    temp.persist(target).map_err(|e| io_error(e.error))?;
+    Ok(name)
+}
+
+fn unpack(bytes: Vec<u8>, dest: &Path) -> Result<(), AppError> {
+    #[cfg(windows)]
+    {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
+            .map_err(|_| AppError::validation("Invalid runtime archive"))?;
+        for i in 0..zip.len() {
+            let mut entry = zip
+                .by_index(i)
+                .map_err(|_| AppError::validation("Invalid runtime entry"))?;
+            let rel = entry
+                .enclosed_name()
+                .ok_or_else(|| AppError::validation("Invalid archive path"))?;
+            if entry.is_symlink() {
+                return Err(AppError::validation("Invalid runtime link"));
+            }
+            let path = dest.join(rel);
+            if entry.is_dir() {
+                fs::create_dir_all(path).map_err(io_error)?;
+                continue;
+            }
+            fs::create_dir_all(path.parent().unwrap()).map_err(io_error)?;
+            std::io::copy(&mut entry, &mut fs::File::create(path).map_err(io_error)?)
+                .map_err(io_error)?;
+        }
+    }
+    #[cfg(not(windows))]
+    tar::Archive::new(flate2::read::GzDecoder::new(Cursor::new(bytes)))
+        .unpack(dest)
+        .map_err(io_error)?;
+    Ok(())
+}
+
+static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(super) async fn install(root: &Path) -> Result<(), AppError> {
+    let _guard = INSTALL.lock().await;
+    let target = root.join("temurin-21");
+    if version(&managed_java(root)).await.is_some() {
+        return Ok(());
+    }
+    if target.exists() {
+        return Err(AppError::validation(
+            "Existing temurin-21 directory is invalid. Move it aside before retrying.",
+        ));
+    }
+    let os = match std::env::consts::OS {
+        "macos" => "mac",
+        "linux" => "linux",
+        "windows" => "windows",
+        _ => return Err(AppError::unsupported("Unsupported Java platform")),
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "aarch64",
+        _ => return Err(AppError::unsupported("Unsupported Java architecture")),
+    };
+    let api=format!("https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture={arch}&image_type=jre&os={os}&vendor=eclipse");
+    let client = client()?;
+    let json: serde_json::Value = serde_json::from_slice(&get(&client, &api, 1024 * 1024).await?)
+        .map_err(|_| AppError::internal("Invalid Adoptium metadata"))?;
+    let package = &json[0]["binary"]["package"];
+    let link = package["link"]
+        .as_str()
+        .filter(|l| {
+            l.starts_with("https://github.com/adoptium/temurin21-binaries/releases/download/")
+                && l.ends_with(if cfg!(windows) { ".zip" } else { ".tar.gz" })
+        })
+        .ok_or_else(|| AppError::unsupported("No matching Temurin 21 JRE"))?;
+    let data = get(&client, link, 128 * 1024 * 1024).await?;
+    if package["checksum"].as_str() != Some(&format!("{:x}", Sha256::digest(&data))) {
+        return Err(AppError::validation("Temurin SHA-256 mismatch"));
+    }
+    fs::create_dir_all(root).map_err(io_error)?;
+    let staging = tempfile::tempdir_in(root).map_err(io_error)?;
+    let dir = staging.path().to_owned();
+    tokio::task::spawn_blocking(move || unpack(data, &dir))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))??;
+    let mut home = fs::read_dir(staging.path())
+        .map_err(io_error)?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .is_some_and(|s| s.to_string_lossy().starts_with("jdk-"))
+        })
+        .ok_or_else(|| AppError::validation("Temurin home not found"))?;
+    if cfg!(target_os = "macos") {
+        home = home.join("Contents/Home");
+    }
+    let java = home.join(if cfg!(windows) {
+        "bin/java.exe"
+    } else {
+        "bin/java"
+    });
+    if !version(&java).await.is_some_and(|v| v.starts_with("21.")) {
+        return Err(AppError::validation("Temurin runtime check failed"));
+    }
+    fs::rename(home, target).map_err(io_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maven_coordinates_cannot_escape_repository() {
+        assert_eq!(
+            maven_path("com.h2database:h2:2.3.232").unwrap(),
+            "com/h2database/h2/2.3.232/h2-2.3.232.jar"
+        );
+        for value in [
+            "a:b",
+            "a:b:..",
+            "a..b:c:d",
+            "a:b:1/x",
+            "a:b:1?x",
+            "a:b:1:other",
+        ] {
+            assert!(maven_path(value).is_err());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "Downloads a JRE and H2 to a temporary directory"]
+    async fn managed_runtime_and_maven_roundtrip() {
+        use super::super::JdbcDriver;
+        use crate::{db::drivers::DatabaseDriver, models::ConnectionForm};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let jar = maven(root, "com.h2database:h2:2.3.232").await.unwrap();
+        install(root).await.unwrap();
+        assert!(managed_java(root).is_file());
+        let config =
+            serde_json::json!({"url":"jdbc:h2:mem:test","class":"org.h2.Driver","jars":[jar]});
+        fs::write(root.join("test.json"), config.to_string()).unwrap();
+        let driver = JdbcDriver::open(
+            &ConnectionForm {
+                driver: "jdbc".into(),
+                host: Some("test".into()),
+                ..Default::default()
+            },
+            root,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            driver
+                .execute_query("SELECT 'ready' AS STATE".into())
+                .await
+                .unwrap()
+                .data[0]["STATE"],
+            "ready"
+        );
+        driver.close().await;
+    }
+}

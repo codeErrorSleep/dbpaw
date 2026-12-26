@@ -7,6 +7,7 @@ use super::clickhouse::ClickHouseDriver;
 ))]
 use super::db2::Db2Driver;
 use super::duckdb::DuckdbDriver;
+use super::jdbc::JdbcDriver;
 use super::mongodb::MongoDBDriver;
 use super::mssql::MssqlDriver;
 use super::mysql::MysqlDriver;
@@ -17,6 +18,12 @@ use super::DatabaseDriver;
 use crate::error::AppError;
 use crate::models::ConnectionForm;
 
+// A JDBC profile owns the URL and its catalog. The tree's catalog name
+// must not open a second JVM or a different in-memory database.
+pub(crate) fn uses_fixed_catalog(driver: &str) -> bool {
+    driver == "jdbc"
+}
+
 pub fn is_mysql_family_driver(driver: &str) -> bool {
     matches!(driver, "mysql" | "mariadb" | "tidb" | "starrocks" | "doris")
 }
@@ -24,6 +31,7 @@ pub fn is_mysql_family_driver(driver: &str) -> bool {
 pub async fn connect(form: &ConnectionForm) -> Result<Box<dyn DatabaseDriver>, AppError> {
     crate::network::validate_proxy(form)?;
     match form.driver.as_str() {
+        "jdbc" => Ok(Box::new(JdbcDriver::connect(form).await?)),
         "postgres" => {
             let driver = PostgresDriver::connect(form).await?;
             Ok(Box::new(driver) as Box<dyn DatabaseDriver>)

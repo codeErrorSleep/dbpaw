@@ -1,0 +1,418 @@
+mod downloads;
+pub mod manager;
+
+use super::{conn_failed_error, DatabaseDriver, DriverResult};
+use crate::{error::AppError, models::*};
+use async_trait::async_trait;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::Value;
+use std::{path::Path, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::{Child, Command},
+    sync::Mutex,
+    time::timeout,
+};
+
+#[derive(Deserialize, serde::Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    class: String,
+    url: String,
+    jars: Vec<String>,
+}
+
+pub struct JdbcDriver {
+    child: Mutex<Option<Child>>,
+}
+
+pub(crate) fn profile_id(form: &ConnectionForm) -> DriverResult<&str> {
+    if crate::network::tunnel_enabled(form) || form.ssl == Some(true) {
+        return Err(AppError::unsupported(
+            "JDBC requires direct connections. Configure TLS in the local JDBC profile.",
+        ));
+    }
+    let id = form.host.as_deref().unwrap_or_default();
+    manager::validate_id(id)?;
+    Ok(id)
+}
+
+impl JdbcDriver {
+    pub async fn connect(form: &ConnectionForm) -> DriverResult<Self> {
+        Self::open(form, &manager::root()?).await
+    }
+
+    async fn open(form: &ConnectionForm, root: &Path) -> DriverResult<Self> {
+        let id = profile_id(form)?;
+        let file = root.join(format!("{id}.json"));
+        let bytes = std::fs::read(&file)
+            .map_err(|_| AppError::validation(format!("Cannot read ~/.dbpaw/jdbc/{id}.json")))?;
+        let profile: Profile = serde_json::from_slice(&bytes)
+            .map_err(|_| AppError::validation("Expected JDBC profile with class, url and jars"))?;
+        if !profile.url.starts_with("jdbc:") || profile.class.is_empty() || profile.jars.is_empty()
+        {
+            return Err(AppError::validation("Incomplete JDBC profile"));
+        }
+        let jars = manager::jar_paths(root, &profile)?;
+        let temp = tempfile::tempdir().map_err(|e| AppError::internal(e.to_string()))?;
+        std::fs::write(
+            temp.path().join("DbPawJdbc.class"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/DbPawJdbc.class")),
+        )
+        .map_err(|e| AppError::internal(e.to_string()))?;
+        let cp = std::env::join_paths(std::iter::once(temp.path().to_owned()).chain(jars))
+            .map_err(|_| AppError::validation("Invalid JDBC classpath"))?;
+        let java = manager::java_path(root);
+        let child = Command::new(java)
+            .arg("-Xmx256m")
+            .arg("--class-path")
+            .arg(cp)
+            .arg("DbPawJdbc")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| {
+                conn_failed_error(&"Cannot launch Java. Install Java 17+ in the driver manager")
+            })?;
+        let driver = Self {
+            child: Mutex::new(Some(child)),
+        };
+        let ready = timeout(
+            Duration::from_secs(30),
+            driver.call::<bool>(&[
+                &profile.class,
+                &profile.url,
+                form.username.as_deref().unwrap_or(""),
+                form.password.as_deref().unwrap_or(""),
+            ]),
+        )
+        .await
+        .map_err(|_| conn_failed_error(&"JDBC connection timed out"))?
+        .map_err(|e| {
+            conn_failed_error(&format!(
+                "JDBC startup failed (check Java 17+ and driver): {}",
+                e.message()
+            ))
+        })?;
+        if !ready {
+            return Err(conn_failed_error(&"JDBC initialization failed"));
+        }
+        Ok(driver)
+    }
+
+    async fn exchange(child: &mut Child, fields: &[&str]) -> std::io::Result<Value> {
+        let mut line = fields
+            .iter()
+            .map(|v| STANDARD.encode(v))
+            .collect::<Vec<_>>()
+            .join("\t");
+        line.push('\n');
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(line.as_bytes())
+            .await?;
+        let out = child.stdout.as_mut().unwrap();
+        let size = out.read_u32().await?;
+        if size > 64 * 1024 * 1024 {
+            return Err(std::io::Error::other("JDBC response too large"));
+        }
+        let mut bytes = vec![0; size as usize];
+        out.read_exact(&mut bytes).await?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    async fn call<T: DeserializeOwned>(&self, fields: &[&str]) -> DriverResult<T> {
+        // Take ownership during I/O. Dropping a cancelled future also drops the
+        // child, so its pending response cannot be read by the next request.
+        let mut slot = self.child.lock().await;
+        let mut child = slot
+            .take()
+            .ok_or_else(|| conn_failed_error(&"JDBC session ended"))?;
+        let value = timeout(Duration::from_secs(120), Self::exchange(&mut child, fields))
+            .await
+            .map_err(|_| conn_failed_error(&"JDBC timed out. Execution status unknown."))?
+            .map_err(|_| {
+                conn_failed_error(&"JDBC agent communication failed. Execution status unknown.")
+            })?;
+        if let Some(message) = value.get("connectionFailure").and_then(Value::as_str) {
+            return Err(conn_failed_error(&format!("JDBC: {message}")));
+        }
+        *slot = Some(child);
+        if let Some(message) = value.get("failure").and_then(Value::as_str) {
+            return Err(AppError::query_failed(format!("JDBC: {message}")));
+        }
+        serde_json::from_value(value)
+            .map_err(|e| AppError::internal(format!("Invalid JDBC response: {e}")))
+    }
+}
+
+#[async_trait]
+impl DatabaseDriver for JdbcDriver {
+    fn can_replay_after_disconnect(&self) -> bool {
+        false
+    }
+    async fn test_connection(&self) -> DriverResult<()> {
+        if self.call::<bool>(&["ping"]).await? {
+            Ok(())
+        } else {
+            Err(conn_failed_error(&"Invalid JDBC session"))
+        }
+    }
+    async fn list_databases(&self) -> DriverResult<Vec<String>> {
+        self.call(&["catalog"]).await
+    }
+    async fn list_schemas(&self) -> DriverResult<Vec<String>> {
+        self.call(&["schemas"]).await
+    }
+    async fn list_tables(&self, schema: Option<String>) -> DriverResult<Vec<TableInfo>> {
+        self.call(&["tables", schema.as_deref().unwrap_or("")])
+            .await
+    }
+    async fn get_table_structure(
+        &self,
+        schema: String,
+        table: String,
+    ) -> DriverResult<TableStructure> {
+        self.call(&["columns", &schema, &table]).await
+    }
+    async fn get_table_metadata(
+        &self,
+        schema: String,
+        table: String,
+    ) -> DriverResult<TableMetadata> {
+        self.call(&["metadata", &schema, &table]).await
+    }
+    async fn get_table_ddl(&self, _schema: String, _table: String) -> DriverResult<String> {
+        Err(AppError::unsupported(
+            "Generic JDBC cannot reconstruct vendor DDL",
+        ))
+    }
+    async fn get_table_data(
+        &self,
+        schema: String,
+        table: String,
+        page: i64,
+        limit: i64,
+        sort_column: Option<String>,
+        sort_direction: Option<String>,
+        filter: Option<String>,
+        order_by: Option<String>,
+        include_total: bool,
+    ) -> DriverResult<TableDataResponse> {
+        if page < 1 || !(1..=10000).contains(&limit) {
+            return Err(AppError::validation(
+                "Invalid JDBC page or limit (1..10000)",
+            ));
+        }
+        if [filter, order_by]
+            .iter()
+            .flatten()
+            .any(|s| !s.trim().is_empty())
+        {
+            return Err(AppError::unsupported(
+                "Use the SQL editor for JDBC filters or custom ordering",
+            ));
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Page {
+            data: Vec<Value>,
+            total: Option<i64>,
+            time_taken_ms: i64,
+        }
+        let result: Page = self
+            .call(&[
+                "page",
+                &schema,
+                &table,
+                &page.to_string(),
+                &limit.to_string(),
+                sort_column.as_deref().unwrap_or(""),
+                sort_direction.as_deref().unwrap_or(""),
+                &include_total.to_string(),
+            ])
+            .await?;
+        Ok(TableDataResponse {
+            data: result.data,
+            total: result.total,
+            page,
+            limit,
+            execution_time_ms: result.time_taken_ms,
+        })
+    }
+    async fn get_table_data_chunk(
+        &self,
+        schema: String,
+        table: String,
+        page: i64,
+        limit: i64,
+        sort_column: Option<String>,
+        sort_direction: Option<String>,
+        filter: Option<String>,
+        order_by: Option<String>,
+    ) -> DriverResult<TableDataResponse> {
+        self.get_table_data(
+            schema,
+            table,
+            page,
+            limit,
+            sort_column,
+            sort_direction,
+            filter,
+            order_by,
+            false,
+        )
+        .await
+    }
+    async fn execute_query(&self, sql: String) -> DriverResult<QueryResult> {
+        self.call(&["query", &sql]).await
+    }
+    async fn get_schema_overview(&self, schema: Option<String>) -> DriverResult<SchemaOverview> {
+        let mut tables = Vec::new();
+        for t in self.list_tables(schema).await? {
+            let columns = self
+                .get_table_structure(t.schema.clone(), t.name.clone())
+                .await?
+                .columns
+                .into_iter()
+                .map(|c| ColumnSchema {
+                    name: c.name,
+                    r#type: c.r#type,
+                })
+                .collect();
+            tables.push(TableSchema {
+                schema: t.schema,
+                name: t.name,
+                columns,
+            });
+        }
+        Ok(SchemaOverview { tables })
+    }
+    async fn close(&self) {
+        if let Some(mut child) = self.child.lock().await.take() {
+            drop(child.stdin.take());
+            let _ = timeout(Duration::from_secs(2), child.wait()).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connection_input::normalize_connection_form;
+
+    fn form(id: &str) -> ConnectionForm {
+        ConnectionForm {
+            driver: "jdbc".into(),
+            host: Some(id.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn profile_is_a_local_id_and_never_bypasses_tunnels() {
+        for id in [
+            "",
+            "../other",
+            "/tmp/file",
+            "file.json",
+            "user:secret@host",
+            "a\\b",
+        ] {
+            assert!(profile_id(&form(id)).is_err());
+        }
+        let mut saved = form("local_db-1");
+        saved.port = Some(0);
+        assert_eq!(normalize_connection_form(saved.clone()).unwrap().port, None);
+        saved.ssh_enabled = Some(true);
+        assert!(profile_id(&saved).is_err());
+        assert_eq!(
+            crate::sql::query_guard::apply_default_limit("SELECT 1", Some("jdbc")),
+            "SELECT 1"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires Java 17+ and H2_JAR"]
+    async fn jdbc_h2_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = std::fs::canonicalize(std::env::var("H2_JAR").unwrap()).unwrap();
+        let profile =
+            serde_json::json!({"url":"jdbc:h2:mem:paw","class":"org.h2.Driver","jars":[jar]});
+        std::fs::write(dir.path().join("test.json"), profile.to_string()).unwrap();
+        let mut config = form("test");
+        config.username = Some("sa".into());
+        config.password = Some("a\tb\n密".into());
+        let db = JdbcDriver::open(&config, dir.path()).await.unwrap();
+        db.test_connection().await.unwrap();
+        assert!(!db.can_replay_after_disconnect());
+        assert_eq!(db.list_databases().await.unwrap(), ["PAW"]);
+        assert!(db
+            .list_schemas()
+            .await
+            .unwrap()
+            .contains(&"PUBLIC".to_string()));
+        db.execute_query("CREATE TABLE t_one(id BIGINT PRIMARY KEY, txt VARCHAR(40))".into())
+            .await
+            .unwrap();
+        let write = db
+            .execute_query("INSERT INTO t_one VALUES(9007199254740993,'你好'),(2,NULL)".into())
+            .await
+            .unwrap();
+        assert_eq!(write.row_count, 2);
+        assert_eq!(
+            db.list_tables(Some("PUBLIC".into())).await.unwrap()[0].name,
+            "T_ONE"
+        );
+        let meta = db
+            .get_table_metadata("PUBLIC".into(), "T_ONE".into())
+            .await
+            .unwrap();
+        assert!(meta.columns[0].primary_key);
+        assert_eq!(meta.columns.len(), 2);
+        assert!(meta.indexes.iter().any(|i| i.unique && i.columns == ["ID"]));
+        db.execute_query("CREATE TABLE child (parent BIGINT REFERENCES t_one(id))".into())
+            .await
+            .unwrap();
+        let child = db
+            .get_table_metadata("PUBLIC".into(), "CHILD".into())
+            .await
+            .unwrap();
+        assert_eq!(child.foreign_keys[0].referenced_table, "T_ONE");
+        let page = db
+            .get_table_data(
+                "PUBLIC".into(),
+                "T_ONE".into(),
+                2,
+                1,
+                Some("ID".into()),
+                None,
+                None,
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.total, Some(2));
+        assert_eq!(page.data[0]["ID"], "9007199254740993");
+        assert_eq!(page.data[0]["TXT"], "你好");
+        assert!(db.execute_query("INVALID SQL".into()).await.is_err());
+        let res = db
+            .execute_query("SELECT txt FROM t_one WHERE id=2".into())
+            .await
+            .unwrap();
+        assert!(res.data[0]["TXT"].is_null());
+        let too_many = db
+            .execute_query("SELECT * FROM SYSTEM_RANGE(1, 10001)".into())
+            .await
+            .unwrap_err();
+        assert!(too_many.message().contains("10000"));
+        db.close().await;
+        assert!(db.test_connection().await.is_err());
+    }
+}

@@ -1,0 +1,285 @@
+import java.io.*;
+import java.sql.*;
+import java.util.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+// One connection per process. Only the protocol writer owns stdout.
+class DbPawJdbc {
+    private final Connection db;
+    private final DatabaseMetaData meta;
+
+    DbPawJdbc(Connection db) throws SQLException {
+        this.db = db;
+        this.meta = db.getMetaData();
+    }
+
+    static String[] read(BufferedReader in) throws IOException {
+        String line = in.readLine();
+        if (line == null) return null;
+        return Arrays.stream(line.split("\t", -1))
+            .map(s -> new String(Base64.getDecoder().decode(s), UTF_8))
+            .toArray(String[]::new);
+    }
+
+    static void json(StringBuilder buf, Object value) {
+        if (value instanceof Map<?,?> map) {
+            buf.append('{');
+            for (var e : map.entrySet()) {
+                json(buf, e.getKey());
+                buf.append(':');
+                json(buf, e.getValue());
+                buf.append(',');
+            }
+            if (!map.isEmpty()) buf.setLength(buf.length()-1);
+            buf.append('}');
+        } else if (value instanceof Collection<?> list) {
+            buf.append('[');
+            for (var item : list) {
+                json(buf, item);
+                buf.append(',');
+            }
+            if (!list.isEmpty()) buf.setLength(buf.length()-1);
+            buf.append(']');
+        } else if (value == null || value instanceof Boolean || value instanceof Number) {
+            buf.append(value);
+        } else {
+            buf.append('"');
+            String s = value.toString();
+            for (int i=0; i<s.length(); i++) {
+                char c = s.charAt(i);
+                if (c == '"' || c == '\\') buf.append('\\').append(c);
+                else if (c < 32) buf.append(String.format("\\u%04x", (int)c));
+                else buf.append(c);
+            }
+            buf.append('"');
+        }
+    }
+
+    static void reply(DataOutputStream out, Object result) throws IOException {
+        var buf = new StringBuilder();
+        json(buf, result);
+        byte[] bytes = buf.toString().getBytes(UTF_8);
+        out.writeInt(bytes.length);
+        out.write(bytes);
+        out.flush();
+    }
+
+    static Map<String,String> failure(Exception e) {
+        // Vendor exceptions can contain the URL, SQL or credentials.
+        String detail = e instanceof SQLException sql
+            ? "SQLState " + sql.getSQLState() + " (" + sql.getErrorCode() + ")"
+            : e.getClass().getSimpleName();
+        if (e instanceof SQLException sql && Objects.toString(sql.getSQLState(), "").startsWith("08")) {
+            return Map.of("connectionFailure", detail);
+        }
+        return Map.of("failure", detail);
+    }
+
+    public static void main(String[] args) throws Exception {
+        var out = new DataOutputStream(System.out);
+        System.setOut(System.err);
+        var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
+        String[] config = read(in);
+        var props = new Properties();
+        if (!config[2].isEmpty()) props.put("user", config[2]);
+        if (!config[3].isEmpty()) props.put("password", config[3]);
+        try {
+            Class.forName(config[0]);
+            try (Connection db = DriverManager.getConnection(config[1], props)) {
+                var agent = new DbPawJdbc(db);
+                reply(out, true);
+                String[] req;
+                while ((req = read(in)) != null) {
+                    try {
+                        reply(out, agent.run(req));
+                    } catch (SQLException | RuntimeException e) {
+                        reply(out, failure(e));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            reply(out, failure(e));
+        }
+    }
+
+    Object run(String[] a) throws SQLException {
+        return switch (a[0]) {
+            case "ping" -> ping();
+            case "catalog" -> List.of(Objects.toString(db.getCatalog(), "default"));
+            case "schemas" -> schemas();
+            case "tables" -> tables(a[1]);
+            case "columns" -> columns(a[1], a[2]);
+            case "metadata" -> metadata(a[1], a[2]);
+            case "query" -> query(a[1], 0, 10000, false);
+            case "page" -> page(a);
+            default -> throw new IllegalArgumentException();
+        };
+    }
+
+    boolean ping() throws SQLException {
+        try {
+            return db.isValid(5);
+        } catch (SQLFeatureNotSupportedException ignored) {
+            return !db.isClosed();
+        }
+    }
+
+    List<String> schemas() throws SQLException {
+        var names = new ArrayList<String>();
+        try (var rows = meta.getSchemas()) {
+            while (rows.next()) names.add(rows.getString("TABLE_SCHEM"));
+        } catch (SQLFeatureNotSupportedException ignored) {}
+        return names;
+    }
+
+    String pattern(String s) throws SQLException {
+        if (s.isEmpty()) return null;
+        String esc = meta.getSearchStringEscape();
+        if (esc == null || esc.isEmpty()) return s;
+        return s.replace(esc, esc+esc).replace("_", esc+"_").replace("%", esc+"%");
+    }
+
+    Object tables(String schema) throws SQLException {
+        var list = new ArrayList<Object>();
+        try (var rows = meta.getTables(db.getCatalog(), pattern(schema), "%", null)) {
+            while (rows.next()) {
+                String type = rows.getString("TABLE_TYPE").toUpperCase(Locale.ROOT);
+                if (!Set.of("TABLE", "BASE TABLE", "VIEW", "MATERIALIZED VIEW").contains(type)) continue;
+                list.add(Map.of("schema", Objects.toString(rows.getString("TABLE_SCHEM"), ""),
+                    "name", rows.getString("TABLE_NAME"), "type", type.endsWith("VIEW") ? "view" : "table"));
+            }
+        }
+        return list;
+    }
+
+    Map<String,Object> columns(String schema, String table) throws SQLException {
+        var keys = new HashSet<String>();
+        try (var rows = meta.getPrimaryKeys(db.getCatalog(), schema.isEmpty() ? null : schema, table)) {
+            while (rows.next()) keys.add(rows.getString("COLUMN_NAME"));
+        } catch (SQLFeatureNotSupportedException ignored) {}
+        var list = new ArrayList<Object>();
+        try (var rows = meta.getColumns(db.getCatalog(), pattern(schema), pattern(table), "%")) {
+            while (rows.next()) {
+                if (!table.equals(rows.getString("TABLE_NAME"))) continue;
+                String name = rows.getString("COLUMN_NAME");
+                var col = new LinkedHashMap<String,Object>();
+                col.put("name", name);
+                col.put("type", rows.getString("TYPE_NAME"));
+                col.put("nullable", rows.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls);
+                col.put("primaryKey", keys.contains(name));
+                col.put("defaultValue", rows.getString("COLUMN_DEF"));
+                col.put("comment", rows.getString("REMARKS"));
+                list.add(col);
+            }
+        }
+        return Map.of("columns", list);
+    }
+
+    Object metadata(String schema, String table) throws SQLException {
+        var result = new HashMap<>(columns(schema, table));
+        var indexes = new LinkedHashMap<String,Object>();
+        var indexColumns = new HashMap<String,List<String>>();
+        var foreignKeys = new ArrayList<Object>();
+        String scope = schema.isEmpty() ? null : schema;
+        try (var rows = meta.getIndexInfo(db.getCatalog(), scope, table, false, true)) {
+            while (rows.next()) {
+                String name = rows.getString("INDEX_NAME");
+                String column = rows.getString("COLUMN_NAME");
+                if (name == null || column == null) continue;
+                var names = indexColumns.computeIfAbsent(name, k -> new ArrayList<>());
+                names.add(column);
+                indexes.put(name, Map.of("name", name, "unique", !rows.getBoolean("NON_UNIQUE"), "columns", names));
+            }
+        } catch (SQLFeatureNotSupportedException ignored) {}
+        try (var rows = meta.getImportedKeys(db.getCatalog(), scope, table)) {
+            while (rows.next()) {
+                var key = new HashMap<String,Object>();
+                key.put("name", Objects.toString(rows.getString("FK_NAME"), ""));
+                key.put("column", rows.getString("FKCOLUMN_NAME"));
+                key.put("referencedSchema", rows.getString("PKTABLE_SCHEM"));
+                key.put("referencedTable", rows.getString("PKTABLE_NAME"));
+                key.put("referencedColumn", rows.getString("PKCOLUMN_NAME"));
+                foreignKeys.add(key);
+            }
+        } catch (SQLFeatureNotSupportedException ignored) {}
+        result.put("indexes", indexes.values());
+        result.put("foreignKeys", foreignKeys);
+        result.put("specialTypeSummaries", List.of());
+        return result;
+    }
+
+    String quote(String id) throws SQLException {
+        String q = meta.getIdentifierQuoteString().trim();
+        if (q.isEmpty()) {
+            if (!id.matches("[a-zA-Z_][a-zA-Z0-9_]*")) throw new IllegalArgumentException();
+            return id;
+        }
+        String end = q.equals("[") ? "]" : q;
+        return q + id.replace(end, end+end) + end;
+    }
+
+    Object page(String[] a) throws SQLException {
+        String table = (a[1].isEmpty() ? "" : quote(a[1])+".") + quote(a[2]);
+        String suffix = a[5].isEmpty() ? "" : " ORDER BY " + quote(a[5]) + (a[6].equalsIgnoreCase("desc") ? " DESC" : " ASC");
+        int limit = Integer.parseInt(a[4]);
+        long offset = Math.multiplyExact(Long.parseLong(a[3])-1, limit);
+        var result = query("SELECT * FROM " + table + suffix, offset, limit, true);
+        if (a[7].equals("true")) {
+            try (var st = db.createStatement(); var rs = st.executeQuery("SELECT COUNT(*) FROM " + table)) {
+                if (rs.next()) result.put("total", rs.getLong(1));
+            }
+        }
+        return result;
+    }
+
+    Object cell(ResultSet rs, int i, int type) throws SQLException {
+        // Preserve BIGINT, DECIMAL and temporal values as text.
+        return switch (type) {
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> {
+                byte[] bytes = rs.getBytes(i);
+                yield bytes == null ? null : Base64.getEncoder().encodeToString(bytes);
+            }
+            case Types.BOOLEAN -> rs.getObject(i) == null ? null : rs.getBoolean(i);
+            case Types.INTEGER, Types.SMALLINT, Types.TINYINT -> {
+                long n = rs.getLong(i);
+                yield rs.wasNull() ? null : n;
+            }
+            default -> rs.getString(i);
+        };
+    }
+
+    Map<String,Object> query(String sql, long offset, int limit, boolean page) throws SQLException {
+        var result = new HashMap<String,Object>();
+        var data = new ArrayList<Object>();
+        var cols = new ArrayList<Object>();
+        result.put("columns", cols);
+        result.put("data", data);
+        result.put("success", true);
+        long start = System.nanoTime();
+        try (var st = db.createStatement()) {
+            if (!st.execute(sql)) {
+                result.put("rowCount", Math.max(0, st.getUpdateCount()));
+            } else try (var rs = st.getResultSet()) {
+                var m = rs.getMetaData();
+                var labels = new ArrayList<String>();
+                for (int i=1; i<=m.getColumnCount(); i++) {
+                    String name = m.getColumnLabel(i);
+                    String label = name;
+                    for (int n=2; labels.contains(label); n++) label = name + "_" + n;
+                    labels.add(label);
+                    cols.add(Map.of("name", label, "type", m.getColumnTypeName(i)));
+                }
+                while (offset > 0 && rs.next()) offset--;
+                while (data.size() < limit && rs.next()) {
+                    var row = new LinkedHashMap<String,Object>();
+                    for (int i=1; i<=labels.size(); i++) row.put(labels.get(i-1), cell(rs, i, m.getColumnType(i)));
+                    data.add(row);
+                }
+                if (!page && data.size() == limit && rs.next()) return Map.of("failure", "More than 10000 rows. Limit the query.");
+                result.put("rowCount", data.size());
+            }
+        }
+        result.put("timeTakenMs", (System.nanoTime()-start)/1000000);
+        return result;
+    }
+}

@@ -131,6 +131,12 @@ where
         Ok(res) => Ok(res),
         Err(e) => {
             let err = e.into();
+            if !driver.can_replay_after_disconnect() {
+                if matches!(err, AppError::ConnectionFailed { .. }) {
+                    remove().await;
+                }
+                return Err(err);
+            }
             if is_connection_error(&err.to_string()) {
                 tracing::warn!("Connection error detected, retrying");
                 remove().await;
@@ -219,10 +225,13 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct MockDriver;
+    struct MockDriver(bool);
 
     #[async_trait]
     impl DatabaseDriver for MockDriver {
+        fn can_replay_after_disconnect(&self) -> bool {
+            self.0
+        }
         async fn close(&self) {}
         async fn test_connection(&self) -> DriverResult<()> {
             Ok(())
@@ -292,11 +301,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lost_agent_response_discards_connection_without_replaying_sql() {
+        let calls = AtomicUsize::new(0);
+        let removals = AtomicUsize::new(0);
+        let result: Result<(), AppError> = execute_with_retry_core(
+            || async { Ok(Arc::new(MockDriver(false)) as Arc<dyn DatabaseDriver>) },
+            || async {
+                removals.fetch_add(1, Ordering::SeqCst);
+            },
+            |_| async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Err(AppError::conn_timeout("timeout"))
+            },
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(removals.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn execute_with_retry_retries_once_on_connection_error_and_succeeds() {
         let ensure_calls = Arc::new(AtomicUsize::new(0));
         let remove_calls = Arc::new(AtomicUsize::new(0));
         let task_calls = Arc::new(AtomicUsize::new(0));
-        let driver: Arc<dyn DatabaseDriver> = Arc::new(MockDriver);
+        let driver: Arc<dyn DatabaseDriver> = Arc::new(MockDriver(true));
 
         let ensure_calls_c = ensure_calls.clone();
         let ensure_driver = driver.clone();
@@ -345,7 +374,7 @@ mod tests {
         let ensure_calls = Arc::new(AtomicUsize::new(0));
         let remove_calls = Arc::new(AtomicUsize::new(0));
         let task_calls = Arc::new(AtomicUsize::new(0));
-        let driver: Arc<dyn DatabaseDriver> = Arc::new(MockDriver);
+        let driver: Arc<dyn DatabaseDriver> = Arc::new(MockDriver(true));
 
         let ensure_calls_c = ensure_calls.clone();
         let ensure_driver = driver.clone();
