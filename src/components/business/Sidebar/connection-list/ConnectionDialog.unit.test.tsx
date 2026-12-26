@@ -197,6 +197,29 @@ describe("ConnectionDialog", () => {
   });
 
   describe("create mode - details step", () => {
+    test("uses a local profile and optional credentials for JDBC", () => {
+      const { container } = render(
+        <ConnectionDialog
+          open={true}
+          dialogMode="create"
+          createStep="details"
+          form={makeForm({ driver: "jdbc" })}
+          setForm={NOOP}
+          validationMsg={null}
+          testMsg={null}
+          requiredOk={true}
+          isTesting={false}
+          isConnecting={false}
+          isSavingEdit={false}
+          {...defaultDialogProps}
+        />,
+      );
+
+      expect(container.querySelectorAll("#jdbc-profile")).toHaveLength(1);
+      expect(container.querySelector("#password")).not.toBeNull();
+      expect(container.querySelector("#host, #port, #database")).toBeNull();
+    });
+
     test("shows host/port fields for postgres", () => {
       const { container } = render(
         <ConnectionDialog

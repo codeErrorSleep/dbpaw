@@ -23,6 +23,8 @@ export const DRIVER_TREE_MAP: Partial<Record<Driver, TreeEntry>> = {
     createSqlTreeConfig(callbacks, { supportsSchemaNode: true }),
   oracle: (callbacks) =>
     createSqlTreeConfig(callbacks, { supportsSchemaNode: true }),
+  jdbc: (callbacks) =>
+    createSqlTreeConfig(callbacks, { supportsSchemaNode: true }, "jdbc"),
   db2: (callbacks) =>
     createSqlTreeConfig(callbacks, { supportsSchemaNode: true }),
   redis: (callbacks) => createRedisTreeConfig(callbacks),

@@ -13,7 +13,7 @@ Quick reference:
 - `bun run test:all` - Run all tests (unit, service, Rust, integration)
 - `bun run test:unit` - Run TypeScript unit tests (files: `*.unit.test.ts`)
 - `bun run test:service` - Run service layer tests (files: `*.service.test.ts`)
-- `bun run test:rust:unit` - Run Rust unit tests (`cargo test --lib`)
+- `bun run test:rust:unit` - Run Rust unit tests (`cargo test --workspace --lib`)
 - `bun run test:integration` - Run database integration tests (requires Docker)
   - `IT_DB=mysql bun run test:integration` - Test specific database
   - `IT_DB=all bun run test:integration` - Test all databases

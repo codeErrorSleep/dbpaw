@@ -42,7 +42,7 @@ export const getConnectionFormCapabilities = (
     };
   }
 
-  if (driver === "redis") {
+  if (driver === "redis" || driver === "jdbc") {
     return {
       showHost: false,
       showPort: false,
@@ -135,12 +135,13 @@ export const allowsHostWithPort = (driver: Driver) =>
   driver === "elasticsearch";
 
 export const requiresPasswordOnCreate = (driver: Driver) =>
+  driver !== "jdbc" &&
   !isMysqlFamilyDriver(driver) &&
   driver !== "redis" &&
   driver !== "elasticsearch";
 
 export const requiresUsername = (driver: Driver) =>
-  driver !== "redis" && driver !== "elasticsearch";
+  driver !== "jdbc" && driver !== "redis" && driver !== "elasticsearch";
 
 export const normalizePortNumber = (value: number | undefined) => {
   if (value === undefined || value === null || !Number.isFinite(value)) {

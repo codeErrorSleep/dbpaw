@@ -10,6 +10,7 @@ import { elasticsearchApi } from "./elasticsearch";
 import { mongodbApi } from "./mongodb";
 import { aiApi } from "./ai";
 import { connectionsApi } from "./connections";
+import { jdbcApi } from "./jdbc";
 import { systemApi } from "./system";
 
 export const api = {
@@ -21,4 +22,5 @@ export const api = {
   ...aiApi,
   ...connectionsApi,
   ...systemApi,
+  ...jdbcApi,
 };

@@ -34,6 +34,7 @@ English | [简体中文](README_CN.md)
 ## ✅ What You Can Do
 
 - Connect to PostgreSQL, MySQL, MariaDB (MySQL-compatible), TiDB (MySQL-compatible), SQLite, SQL Server, ClickHouse (preview, currently read-only), DuckDB, StarRocks, Doris, Oracle, IBM Db2, Redis (Standalone / Cluster / Sentinel), Elasticsearch (experimental), MongoDB (experimental), and Cassandra (experimental)
+- Use the [JDBC driver manager (preview)](docs/jdbc.md) to choose a preset, download Maven artifacts, install JRE 21 on demand and run SQL.
 - Write and run SQL with syntax highlighting, auto-completion, and one-click formatting
 - Browse query results in a data grid with filtering, sorting, and pagination
 - Export table data and query results as **CSV, JSON, or SQL** (DDL only / DML only / DDL+DML); choose current page, filtered rows, or the full table

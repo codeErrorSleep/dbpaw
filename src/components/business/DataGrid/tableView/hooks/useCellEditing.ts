@@ -188,11 +188,13 @@ export function useCellEditing({
   const hasPrimaryKeys = primaryKeys.length > 0;
   const canInsert =
     !!tableContext &&
+    tableContext.driver !== "jdbc" &&
     (isClickHouseDriver
       ? isClickHouseMergeTreeEngine(clickhouseEngine)
       : hasPrimaryKeys);
   const canUpdateDelete =
     !!tableContext &&
+    tableContext.driver !== "jdbc" &&
     (isClickHouseDriver
       ? canMutateClickHouseTable(clickhouseEngine, primaryKeys)
       : hasPrimaryKeys);

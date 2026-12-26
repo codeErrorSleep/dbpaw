@@ -18,7 +18,7 @@ import {
 // ─── Registry completeness ────────────────────────────────────────────────────
 
 describe("DRIVER_REGISTRY", () => {
-  test("contains all 16 supported drivers", () => {
+  test("contains all 17 supported drivers", () => {
     const ids = DRIVER_REGISTRY.map((d) => d.id);
     expect(ids).toContain("postgres");
     expect(ids).toContain("mysql");
@@ -36,7 +36,8 @@ describe("DRIVER_REGISTRY", () => {
     expect(ids).toContain("elasticsearch");
     expect(ids).toContain("mongodb");
     expect(ids).toContain("cassandra");
-    expect(DRIVER_REGISTRY).toHaveLength(16);
+    expect(ids).toContain("jdbc");
+    expect(DRIVER_REGISTRY).toHaveLength(17);
   });
 
   test("has no duplicate IDs", () => {
@@ -71,7 +72,7 @@ describe("registry invariants", () => {
 
   test("network drivers always have a positive integer defaultPort", () => {
     for (const d of DRIVER_REGISTRY) {
-      if (!d.isFileBased) {
+      if (!d.isFileBased && d.id !== "jdbc") {
         expect(typeof d.defaultPort).toBe("number");
         expect(d.defaultPort).toBeGreaterThan(0);
       }
@@ -141,6 +142,7 @@ describe("getDefaultPort", () => {
   });
 
   test("returns null for file-based drivers", () => {
+    expect(getDefaultPort("jdbc")).toBeNull();
     expect(getDefaultPort("sqlite")).toBeNull();
     expect(getDefaultPort("duckdb")).toBeNull();
   });

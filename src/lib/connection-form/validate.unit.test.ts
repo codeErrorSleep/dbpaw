@@ -298,3 +298,19 @@ describe("validateConnectionFormInput", () => {
     );
   });
 });
+
+describe("JDBC connection profiles", () => {
+  test("accepts a profile without a port or credentials", () => {
+    expect(
+      validateConnectionFormInput({ driver: "jdbc", host: "h2_dev-1" }, "create"),
+    ).toEqual([]);
+  });
+
+  test("rejects paths and URLs in imported profiles", () => {
+    for (const host of ["", "../h2", "jdbc:h2:mem:test", "other.json"]) {
+      expect(validateConnectionFormInput({ driver: "jdbc", host }, "edit")).toContainEqual({
+        key: "connection.dialog.inputValidation.jdbcProfile",
+      });
+    }
+  });
+});

@@ -1,3 +1,4 @@
+import { JdbcManager } from "./JdbcManager";
 import type { Dispatch, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
@@ -57,6 +58,13 @@ export function ConnectionBasicFields({
 
   return (
     <>
+      {form.driver === "jdbc" && (
+        <JdbcManager
+          value={form.host ?? ""}
+          onChange={(host) => setForm((current) => ({ ...current, host }))}
+        />
+      )}
+
       {isRedis && <RedisFormSection form={form} setForm={setForm} />}
 
       {isElasticsearch && (
