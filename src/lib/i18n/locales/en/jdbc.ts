@@ -1,4 +1,13 @@
 export const jdbc = {
+  quick: "JDBC presets",
+  checking: "Checking Java and the driver…",
+  missingDeps: "Required for this connection",
+  installAll: "Install missing components",
+  ready: "Java and driver ready",
+  service: "Service name",
+  memory: "This in-memory database is cleared when the session closes.",
+  badAddress: "Check the host, port (1–65535) and database name. Use the driver manager for custom URL properties.",
+  notReady: "Wait for Java and the JDBC driver to be ready.",
   title: "JDBC driver manager",
   manage: "Manage drivers",
   description:

@@ -1,6 +1,7 @@
 import { COMMANDS } from "../commands";
 import type { JdbcInventory, JdbcProfile } from "../types/jdbc";
 
+const jars = new Map<string, string>();
 const data: JdbcInventory = {
   profiles: [],
   invalid: [],
@@ -20,15 +21,20 @@ export function handleJdbc(
   const { id, profile, coordinate } = args;
   switch (cmd) {
     case COMMANDS.JDBC_INVENTORY:
-      return Promise.resolve(structuredClone(data));
+      return Promise.resolve({
+        ...structuredClone(data),
+        cachedJar: jars.get(coordinate ?? "") ?? null,
+      });
     case COMMANDS.JDBC_INSTALL_RUNTIME:
       data.java = "21.0.10";
       data.managed = true;
       return Promise.resolve();
-    case COMMANDS.JDBC_DOWNLOAD:
-      return Promise.resolve(
-        "maven/" + coordinate?.split(":").join("-") + ".jar",
-      );
+    case COMMANDS.JDBC_DOWNLOAD: {
+      if (!coordinate) return Promise.reject(new Error("Missing coordinate"));
+      const jar = "maven/" + coordinate.split(":").join("-") + ".jar";
+      jars.set(coordinate, jar);
+      return Promise.resolve(jar);
+    }
     case COMMANDS.JDBC_SAVE_PROFILE:
       if (!id || !profile) return Promise.reject(new Error("Invalid profile"));
       if (!args.replace && data.profiles.some((p) => p.id === id))

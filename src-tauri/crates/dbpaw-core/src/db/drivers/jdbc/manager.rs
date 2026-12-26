@@ -93,6 +93,8 @@ pub struct Entry {
 }
 #[derive(Serialize)]
 pub struct Inventory {
+    #[serde(rename = "cachedJar")]
+    cached_jar: Option<String>,
     profiles: Vec<Entry>,
     invalid: Vec<String>,
     java: Option<String>,
@@ -121,7 +123,7 @@ fn read_profile(path: &Path) -> Option<Profile> {
     (!credential_url(&profile.url)).then_some(profile)
 }
 
-pub async fn inventory() -> Result<Inventory, AppError> {
+pub async fn inventory(coordinate: Option<&str>) -> Result<Inventory, AppError> {
     let root = root()?;
     let mut profiles = vec![];
     let mut invalid = vec![];
@@ -150,6 +152,10 @@ pub async fn inventory() -> Result<Inventory, AppError> {
     }
     profiles.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(Inventory {
+        cached_jar: match coordinate {
+            Some(coord) => downloads::cached(&root, coord)?,
+            None => None,
+        },
         profiles,
         invalid,
         java: version(&java_path(&root)).await,

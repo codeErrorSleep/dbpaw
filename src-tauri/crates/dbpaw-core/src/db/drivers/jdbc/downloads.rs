@@ -62,6 +62,26 @@ fn maven_path(coordinate: &str) -> Result<String, AppError> {
     ))
 }
 
+// Only reuse complete artifacts checked against Maven Central during download.
+// A missing receipt (including older installations) triggers a fresh verification.
+pub(super) fn cached(root: &Path, coordinate: &str) -> Result<Option<String>, AppError> {
+    let name = format!("maven/{}", maven_path(coordinate)?);
+    let file = root.join(&name);
+    let receipt = file.with_extension("jar.sha1");
+    if !receipt.is_file()
+        || receipt.metadata().map_err(io_error)?.len() != 40
+        || !file.is_file()
+        || file.metadata().map_err(io_error)?.len() > 128 * 1024 * 1024
+    {
+        return Ok(None);
+    }
+    let expected = fs::read(receipt).map_err(io_error)?;
+    let data = fs::read(file).map_err(io_error)?;
+    Ok((data.starts_with(b"PK\x03\x04")
+        && format!("{:x}", sha1::Sha1::digest(&data)).as_bytes() == expected)
+        .then_some(name))
+}
+
 pub(super) async fn maven(root: &Path, coordinate: &str) -> Result<String, AppError> {
     let path = maven_path(coordinate)?;
     let url = format!("https://repo.maven.apache.org/maven2/{path}");
@@ -76,7 +96,10 @@ pub(super) async fn maven(root: &Path, coordinate: &str) -> Result<String, AppEr
     let target = root.join(&name);
     if target.is_file() && target.metadata().map_err(io_error)?.len() <= 128 * 1024 * 1024 {
         let cached = fs::read(&target).map_err(io_error)?;
-        if format!("{:x}", sha1::Sha1::digest(&cached)) == expected {
+        if cached.starts_with(b"PK\x03\x04")
+            && format!("{:x}", sha1::Sha1::digest(&cached)) == expected
+        {
+            fs::write(target.with_extension("jar.sha1"), &expected).map_err(io_error)?;
             return Ok(name);
         }
     }
@@ -90,7 +113,8 @@ pub(super) async fn maven(root: &Path, coordinate: &str) -> Result<String, AppEr
     fs::create_dir_all(parent).map_err(io_error)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
     std::io::Write::write_all(&mut temp, &data).map_err(io_error)?;
-    temp.persist(target).map_err(|e| io_error(e.error))?;
+    temp.persist(&target).map_err(|e| io_error(e.error))?;
+    fs::write(target.with_extension("jar.sha1"), expected).map_err(io_error)?;
     Ok(name)
 }
 
@@ -216,6 +240,30 @@ mod tests {
         ] {
             assert!(maven_path(value).is_err());
         }
+    }
+
+    #[test]
+    fn offline_cache_requires_matching_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let coord = "com.example:driver:1";
+        let path = root.join("maven").join(maven_path(coord).unwrap());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let bytes = b"PK\x03\x04test";
+        fs::write(&path, bytes).unwrap();
+        assert!(cached(root, coord).unwrap().is_none());
+        fs::write(
+            path.with_extension("jar.sha1"),
+            format!("{:x}", sha1::Sha1::digest(bytes)),
+        )
+        .unwrap();
+        assert_eq!(
+            cached(root, coord).unwrap().unwrap(),
+            "maven/com/example/driver/1/driver-1.jar"
+        );
+        fs::write(path, b"PK\x03\x04changed").unwrap();
+        assert!(cached(root, coord).unwrap().is_none());
+        assert!(cached(root, "../escape:a:b").is_err());
     }
 
     #[tokio::test]

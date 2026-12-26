@@ -13,6 +13,7 @@ interface ConnectionDialogFooterProps {
   dialogMode: "create" | "edit";
   isCreateTypeStep: boolean;
   requiredOk: boolean;
+  testDisabled?: boolean;
   isTesting: boolean;
   isConnecting: boolean;
   isSavingEdit: boolean;
@@ -26,6 +27,7 @@ export function ConnectionDialogFooter({
   dialogMode,
   isCreateTypeStep,
   requiredOk,
+  testDisabled,
   isTesting,
   isConnecting,
   isSavingEdit,
@@ -53,7 +55,7 @@ export function ConnectionDialogFooter({
             type="button"
             variant="outline"
             onClick={onTestConnection}
-            disabled={isTesting}
+            disabled={isTesting || testDisabled}
           >
             {isTesting ? (
               <>

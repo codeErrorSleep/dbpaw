@@ -6,6 +6,8 @@ it never happens again.
 
 ## Rust / Cargo
 
+- Check actual disk usage before estimating build-cache savings. Cargo package clean dry runs can list the same DuckDB paths twice. Deduplicate paths and account for hard links before reporting reclaimable space.
+
 - Compile the JDBC agent at build time with JDK 17+ and test it with the managed JRE. Launching a Java source file requires a compiler and fails on JRE-only installations.
 
 - After modifying any `.rs` file, always run `cargo check` before declaring

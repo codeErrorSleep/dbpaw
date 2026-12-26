@@ -4,7 +4,8 @@ import type { JdbcProfile } from "../types/jdbc";
 
 export const jdbcApi = {
   jdbc: {
-    inventory: () => invoke(COMMANDS.JDBC_INVENTORY, {}),
+    inventory: (coordinate?: string) =>
+      invoke(COMMANDS.JDBC_INVENTORY, { coordinate }),
     save: (id: string, profile: JdbcProfile, replace: boolean) =>
       invoke(COMMANDS.JDBC_SAVE_PROFILE, { id, profile, replace }),
     remove: (id: string) => invoke(COMMANDS.JDBC_REMOVE_PROFILE, { id }),

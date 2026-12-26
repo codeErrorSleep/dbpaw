@@ -3,8 +3,8 @@ use dbpaw_core::db::drivers::jdbc::{manager, Profile};
 use tauri::State;
 
 #[tauri::command]
-pub async fn jdbc_inventory() -> Result<manager::Inventory, AppError> {
-    manager::inventory().await
+pub async fn jdbc_inventory(coordinate: Option<String>) -> Result<manager::Inventory, AppError> {
+    manager::inventory(coordinate.as_deref()).await
 }
 
 async fn references(state: &AppState, id: &str) -> Result<Vec<i64>, AppError> {

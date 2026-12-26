@@ -92,7 +92,7 @@ export type CommandArgs<T extends keyof CommandMap> = CommandMap[T]["args"];
 export type CommandReturn<T extends keyof CommandMap> = CommandMap[T]["return"];
 
 export interface CommandMap {
-  jdbc_inventory: { args: Record<string, never>; return: import("../types/jdbc").JdbcInventory };
+  jdbc_inventory: { args: { coordinate?: string }; return: import("../types/jdbc").JdbcInventory };
   jdbc_save_profile: { args: { id: string; profile: import("../types/jdbc").JdbcProfile; replace: boolean }; return: void };
   jdbc_remove_profile: { args: { id: string }; return: void };
   jdbc_download: { args: { coordinate: string }; return: string };

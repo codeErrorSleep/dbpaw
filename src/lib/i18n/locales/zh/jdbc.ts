@@ -1,4 +1,13 @@
 export const jdbc = {
+  quick: "JDBC 数据库预设",
+  checking: "正在检查 Java 和数据库驱动…",
+  missingDeps: "连接此数据库还需要安装",
+  installAll: "一键安装缺失组件",
+  ready: "Java 和驱动已就绪",
+  service: "服务名",
+  memory: "这是内存数据库，会话关闭后数据将被清空。",
+  badAddress: "请检查主机、端口（1–65535）和数据库名。如需自定义 URL 参数，请使用驱动管理中心。",
+  notReady: "请等待 Java 和 JDBC 驱动就绪。",
   title: "JDBC 驱动管理中心",
   manage: "管理驱动",
   description: "选择数据库预设或添加可信驱动。JAR 将以当前用户权限运行。",

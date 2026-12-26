@@ -16,6 +16,15 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import { errorMessage } from "@/lib/errors";
 
+import {
+  jdbcProfile,
+  jdbcUrl,
+  newJdbcSetup,
+  type DialogForm,
+  type JdbcPreset,
+} from "@/lib/connection-form/jdbc";
+import { withJdbcProfile } from "./withJdbcProfile";
+
 const defaultConnectionDriver: Driver = "postgres";
 
 export function useConnectionForm(params: {
@@ -41,16 +50,19 @@ export function useConnectionForm(params: {
     ok: boolean;
     text: string;
     latency?: number;
+    source?: DialogForm;
   } | null>(null);
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
-  const [form, setForm] = useState<ConnectionForm>(
+  const [form, setForm] = useState<DialogForm>(
     buildConnectionFormDefaults(defaultConnectionDriver),
   );
 
-  const normalizedForm = useMemo(
-    () => normalizeConnectionFormInput(form),
-    [form],
-  );
+  const normalizedForm = useMemo(() => {
+    const { jdbcSetup: _setup, ...input } = form;
+    return normalizeConnectionFormInput(input);
+  }, [form]);
+  const setup = form.jdbcSetup;
+  const profile = setup ? jdbcProfile(setup) : null;
   const validationIssues = useMemo(
     () =>
       validateConnectionFormInput(
@@ -60,8 +72,8 @@ export function useConnectionForm(params: {
     [normalizedForm, dialogMode],
   );
   const requiredOk = useMemo(() => {
-    return validationIssues.length === 0;
-  }, [validationIssues]);
+    return validationIssues.length === 0 && (!setup || !!profile);
+  }, [validationIssues, setup, profile]);
 
   const validateSslSettings = () => {
     if (!form.ssl || !supportsSSLCA(form.driver)) {
@@ -74,6 +86,12 @@ export function useConnectionForm(params: {
   };
 
   const getFirstValidationMessage = () => {
+    if (setup && !profile)
+      return t(
+        jdbcUrl(setup)
+          ? "connection.dialog.jdbc.notReady"
+          : "connection.dialog.jdbc.badAddress",
+      );
     if (validationIssues.length === 0) {
       return null;
     }
@@ -165,6 +183,7 @@ export function useConnectionForm(params: {
   };
 
   const handleTestConnection = async () => {
+    if (setup && (isTesting || isConnecting)) return;
     try {
       setValidationMsg(null);
       const fieldValidationError = getFirstValidationMessage();
@@ -185,20 +204,28 @@ export function useConnectionForm(params: {
               Number(editingConnectionId),
               normalizedForm,
             )
-          : await api.connections.testEphemeral(normalizedForm);
+          : await withJdbcProfile(normalizedForm, profile, "test", () =>
+              api.connections.testEphemeral(normalizedForm),
+            );
       setTestMsg({
+        source: setup ? form : undefined,
         ok: res.success,
         text: res.message,
         latency: res.latencyMs,
       });
     } catch (e: any) {
-      setTestMsg({ ok: false, text: String(e?.message || e) });
+      setTestMsg({
+        source: setup ? form : undefined,
+        ok: false,
+        text: String(e?.message || e),
+      });
     } finally {
       setIsTesting(false);
     }
   };
 
   const handleConnect = async () => {
+    if (setup && (isTesting || isConnecting)) return;
     if (!requiredOk) {
       setValidationMsg(getFirstValidationMessage());
       return;
@@ -211,7 +238,9 @@ export function useConnectionForm(params: {
     }
     setIsConnecting(true);
     try {
-      const res = await api.connections.create(normalizedForm);
+      const res = await withJdbcProfile(normalizedForm, profile, "create", () =>
+        api.connections.create(normalizedForm),
+      );
       setConnections((prev) => [
         mapSavedConnection(res, t("common.unknown")),
         ...prev,
@@ -300,12 +329,18 @@ export function useConnectionForm(params: {
     setIsDialogOpen(true);
   };
 
-  const handleCreateDriverSelect = (driver: Driver) => {
-    setForm((current) =>
-      buildConnectionFormDefaults(driver, {
+  const handleCreateDriverSelect = (driver: Driver, preset?: JdbcPreset) => {
+    const id = preset
+      ? preset.name.toLowerCase().replace(/ /g, "_") + "_" + crypto.randomUUID()
+      : undefined;
+    setForm((current) => {
+      const defaults = buildConnectionFormDefaults(driver, {
         name: current.name,
-      }),
-    );
+      });
+      return preset
+        ? { ...defaults, host: id, jdbcSetup: newJdbcSetup(preset) }
+        : defaults;
+    });
     resetConnectionDialogFeedback();
     setCreateStep("details");
   };
@@ -321,7 +356,7 @@ export function useConnectionForm(params: {
     form,
     setForm,
     validationMsg,
-    testMsg,
+    testMsg: testMsg?.source && testMsg.source !== form ? null : testMsg,
     requiredOk,
     isTesting,
     isConnecting,

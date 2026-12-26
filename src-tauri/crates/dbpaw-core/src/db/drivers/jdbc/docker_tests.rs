@@ -49,6 +49,12 @@ async fn exercise(
     let presets: Vec<Preset> = serde_json::from_slice(&std::fs::read(presets).unwrap()).unwrap();
     let preset = presets.into_iter().find(|p| p.name == name).unwrap();
     let jar = downloads::maven(root, &preset.coordinate).await.unwrap();
+    assert_eq!(
+        downloads::cached(root, &preset.coordinate)
+            .unwrap()
+            .as_ref(),
+        Some(&jar)
+    );
     let password = format!("Aa!{}", Uuid::new_v4().simple());
     let prefix = std::env::var("IT_CONTAINER_PREFIX").unwrap_or_else(|_| "dbpaw-it-".into());
     let mut run = Command::new("docker");

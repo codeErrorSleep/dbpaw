@@ -19,6 +19,7 @@ import {
   isFileBasedDriver,
 } from "@/lib/connection-form/rules";
 import { useFormField } from "@/lib/connection-form/use-form-field";
+import type { DialogForm, JdbcPreset } from "@/lib/connection-form/jdbc";
 import type { ConnectionForm, Driver } from "@/services/api";
 import { ConnectionBasicFields } from "./ConnectionBasicFields";
 import { ConnectionDialogFooter, type ConnectionDialogTestMessage } from "./ConnectionDialogFooter";
@@ -35,7 +36,7 @@ interface ConnectionDialogProps {
   trigger: ReactNode;
   dialogMode: "create" | "edit";
   createStep: "type" | "details";
-  form: ConnectionForm;
+  form: DialogForm;
   setForm: Dispatch<SetStateAction<ConnectionForm>>;
   validationMsg: string | null;
   testMsg: ConnectionDialogTestMessage | null;
@@ -47,7 +48,7 @@ interface ConnectionDialogProps {
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
   onClose: () => void;
   onTestConnection: () => void;
-  onCreateDriverSelect: (driver: Driver) => void;
+  onCreateDriverSelect: (driver: Driver, preset?: JdbcPreset) => void;
   onBackToType: () => void;
   onPickSslCaCertFile: () => void;
   onPickSshKeyFile: () => void;
@@ -132,7 +133,7 @@ export function ConnectionDialog({
             ) : (
               <>
                 <ConnectionSummaryHeader
-                  driverConfig={driverConfig}
+                  driverConfig={form.jdbcSetup ? { ...driverConfig, label: form.jdbcSetup.preset.name + " · JDBC" } : driverConfig}
                   dialogMode={dialogMode}
                   onBackToType={onBackToType}
                   backLabel={t("connection.dialog.backToType")}
@@ -250,7 +251,8 @@ export function ConnectionDialog({
           <ConnectionDialogFooter
             dialogMode={dialogMode}
             isCreateTypeStep={isCreateTypeStep}
-            requiredOk={requiredOk}
+            requiredOk={requiredOk && !(form.jdbcSetup && isTesting)}
+            testDisabled={!!form.jdbcSetup && (!requiredOk || isConnecting)}
             isTesting={isTesting}
             isConnecting={isConnecting}
             isSavingEdit={isSavingEdit}
