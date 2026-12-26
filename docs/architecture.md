@@ -35,18 +35,19 @@ DbPaw separates frontend (React/TypeScript) from backend (Rust) with communicati
   - `storage.rs` - Saved queries persistence
   - `ai.rs` - AI provider management and chat
   - `transfer.rs` - Import/export operations
-- `src-tauri/src/db/` - Database layer:
-  - `drivers/` - Per-database implementations (postgres, mysql, clickhouse, mssql, sqlite, duckdb, oracle)
-  - `pool_manager.rs` - Connection pooling with bb8
-  - `local.rs` - SQLite database for app metadata
+- `src-tauri/crates/dbpaw-core/` is a standalone Rust crate with no Tauri dependency.
+  - `src/db/drivers/` contains native drivers and the [generic JDBC driver](jdbc.md).
+  - `src/db/pool_manager.rs` manages driver sessions.
+  - `src/connection_input/`, `src/network/` and `src/ssh.rs` handle validation and transport.
+  - `src/sql/` and `src/db/sql/` implement query guards, risk analysis and splitting.
+- `src-tauri/src/db/local/` and migrations store desktop settings and saved connections.
 - `src-tauri/src/state.rs` - Global app state (local DB + pool manager)
-- `src-tauri/src/ssh.rs` - SSH tunnel support
 - `src-tauri/src/ai/` - AI provider integration (OpenAI-compatible APIs)
-- `src-tauri/src/models/` - Shared data types
-- `src-tauri/src/error.rs` - Error handling
+- `src-tauri/crates/dbpaw-core/src/models/` - Shared data types
+- `src-tauri/crates/dbpaw-core/src/error.rs` - Error handling
 
 **Key Patterns:**
-- All database drivers implement `DatabaseDriver` trait (see `src-tauri/src/db/drivers/mod.rs`)
+- All database drivers implement `DatabaseDriver` trait (see `src-tauri/crates/dbpaw-core/src/db/drivers/traits.rs`)
 - Connection pooling: Each database connection gets a managed pool via `PoolManager`
 - State management: `AppState` holds `local_db` (SQLite) and `pool_manager`
 - SSH tunneling: Transparent port forwarding for remote database access

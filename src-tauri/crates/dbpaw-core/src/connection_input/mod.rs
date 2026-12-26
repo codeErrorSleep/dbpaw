@@ -259,6 +259,25 @@ mod tests {
     use crate::models::ConnectionForm;
 
     #[test]
+    fn mysql_ephemeral_flow_preserves_empty_password_through_normalization() {
+        let form = ConnectionForm {
+            driver: "mysql".to_string(),
+            host: Some(" localhost ".to_string()),
+            port: Some(3306),
+            username: Some(" root ".to_string()),
+            password: Some("   ".to_string()),
+            database: Some(" app ".to_string()),
+            ..Default::default()
+        };
+
+        let normalized = normalize_connection_form(form).unwrap();
+        let dsn = crate::db::drivers::mysql::connection::build_test_dsn(&normalized).unwrap();
+
+        assert_eq!(normalized.password, Some(String::new()));
+        assert_eq!(dsn, "mysql://root:@localhost:3306/app?ssl-mode=DISABLED");
+    }
+
+    #[test]
     fn normalize_trims_fields_and_parses_mysql_host_port() {
         let form = ConnectionForm {
             driver: "starrocks".to_string(),

@@ -8,9 +8,7 @@ use super::{
     is_safe_option_token, normalize_create_database_error, normalize_option_token,
     quote_clickhouse_ident, quote_mssql_ident, quote_mysql_ident, quote_pg_ident,
 };
-use crate::connection_input::normalize_connection_form;
 use crate::error::AppError;
-use crate::models::ConnectionForm;
 
 #[test]
 fn validate_database_name_rejects_empty_and_null() {
@@ -71,25 +69,6 @@ fn normalize_create_database_error_classifies_known_errors() {
         "app",
     );
     assert!(perm.to_string().contains("[ERR-3005]"));
-}
-
-#[test]
-fn mysql_ephemeral_flow_preserves_empty_password_through_normalization() {
-    let form = ConnectionForm {
-        driver: "mysql".to_string(),
-        host: Some(" localhost ".to_string()),
-        port: Some(3306),
-        username: Some(" root ".to_string()),
-        password: Some("   ".to_string()),
-        database: Some(" app ".to_string()),
-        ..Default::default()
-    };
-
-    let normalized = normalize_connection_form(form).unwrap();
-    let dsn = crate::db::drivers::mysql::connection::build_test_dsn(&normalized).unwrap();
-
-    assert_eq!(normalized.password, Some(String::new()));
-    assert_eq!(dsn, "mysql://root:@localhost:3306/app?ssl-mode=DISABLED");
 }
 
 #[test]

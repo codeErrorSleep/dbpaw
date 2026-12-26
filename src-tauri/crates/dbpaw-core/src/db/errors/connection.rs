@@ -3,7 +3,7 @@ use crate::error::AppError;
 /// Build a `[CONN_FAILED]` error message with a context-aware hint derived from the
 /// underlying error text, so users are not misled by a generic credential warning
 /// when the actual problem is TLS incompatibility, a network issue, etc.
-pub(crate) fn conn_failed_error(e: &dyn std::fmt::Display) -> AppError {
+pub fn conn_failed_error(e: &dyn std::fmt::Display) -> AppError {
     let raw = e.to_string();
     let lower = raw.to_ascii_lowercase();
 

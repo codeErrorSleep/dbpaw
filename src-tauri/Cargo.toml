@@ -1,3 +1,7 @@
+[workspace]
+members = ["crates/dbpaw-core"]
+resolver = "2"
+
 [package]
 name = "dbpaw"
 version = "0.5.17"
@@ -27,6 +31,7 @@ dynamodb = ["dep:aws-sdk-dynamodb", "dep:aws-config", "dep:aws-credential-types"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+dbpaw-core = { path = "crates/dbpaw-core" }
 tauri = { version = "2", features = ["devtools"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
@@ -38,31 +43,20 @@ tauri-plugin-process = "2.3.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 chrono = { version = "0.4", features = ["serde"] }
-rust_decimal = "1.33"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util"] }
-tokio-util = { version = "0.7", features = ["compat"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 tracing-appender = "0.2"
 dirs = "6"
 uuid = { version = "1", features = ["v4", "serde"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres", "mysql", "sqlite", "macros", "chrono", "json", "rust_decimal"] }
-libsqlite3-sys = { version = "0.30", features = ["bundled-sqlcipher-vendored-openssl"] }
-tiberius = { version = "0.12", features = ["chrono", "rust_decimal", "sql-browser-tokio"] }
-bb8 = "0.8.6"
 async-trait = "0.1"
-bitflags = "2"
-ssh2 = "0.9"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "socks"] }
 futures-util = "0.3"
 aes-gcm = "0.10"
 base64 = "0.22"
-duckdb = { version = "1.2.2", features = ["bundled"] }
-oracle = "0.6"
 redis = { version = "0.27", features = ["tokio-comp", "tokio-rustls-comp", "cluster-async", "sentinel"] }
-mongodb = "3.6"
-scylla = { version = "1.6", features = ["chrono-04"] }
 aws-sdk-dynamodb = { version = "1", optional = true }
 aws-config = { version = "1", optional = true }
 aws-credential-types = { version = "1", optional = true }
@@ -73,15 +67,6 @@ axum = "0.8"
 tower = "0.5"
 tower-http = "0.6"
 async-stream = "0.3"
-
-[target.'cfg(windows)'.dependencies]
-tiberius = { version = "0.12", features = ["winauth"] }
-
-[target.'cfg(unix)'.dependencies]
-tiberius = { version = "0.12", features = ["integrated-auth-gssapi"] }
-
-[target.'cfg(any(target_os = "linux", target_os = "windows", all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
-odbc-api = "5"
 
 [dev-dependencies]
 testcontainers = "0.15.0"

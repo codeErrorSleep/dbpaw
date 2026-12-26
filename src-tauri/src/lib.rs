@@ -341,19 +341,19 @@ pub fn run() {
 
 pub mod ai;
 pub mod commands;
-pub mod connection_input;
+pub use dbpaw_core::connection_input;
 pub mod datasources;
 pub mod db;
-pub mod error;
+pub use dbpaw_core::error;
 pub mod events;
 pub mod import;
 pub mod log;
 pub mod mcp;
-pub mod models;
-pub mod network;
+pub use dbpaw_core::models;
+pub use dbpaw_core::network;
 pub mod services;
-pub mod sql;
-pub mod ssh;
+pub use dbpaw_core::sql;
+pub use dbpaw_core::ssh;
 pub mod state;
 pub mod utils;
 

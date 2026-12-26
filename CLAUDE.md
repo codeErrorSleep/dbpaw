@@ -18,13 +18,13 @@ Cross-platform database client (Tauri v2, React, Rust). Supports PostgreSQL, MyS
 
 ## Critical Rules
 - After modifying Rust code, always run `cargo check` (not just TypeScript compilation)
-- New database drivers must be registered in `src-tauri/src/db/drivers/mod.rs` enum
+- Database driver registration is covered in `AGENTS.md`
 - Tauri command parameter changes must sync `src/services/api.ts` type definitions
 - Integration tests require Docker; use `IT_REUSE_LOCAL_DB=1` to skip container creation
 - All backend calls go through `src/services/api.ts` — never invoke Tauri commands directly
 
 ## Core Architecture (tl;dr)
 - **Frontend**: `src/` — React/TypeScript, path alias `@/` → `./src/`
-- **Backend**: `src-tauri/` — Rust, commands in `commands/`, DB drivers in `db/drivers/`
+- **Backend**: `src-tauri/` — Rust, commands in `commands/`, DB drivers in `crates/dbpaw-core/src/db/drivers/`
 - **API**: `src/services/api.ts` wraps Tauri `invoke()` with mock mode support
-- **Drivers**: All implement `DatabaseDriver` trait; see `db/drivers/mod.rs`
+- **Drivers**: All implement `DatabaseDriver` trait; see `src-tauri/crates/dbpaw-core/src/db/drivers/traits.rs`

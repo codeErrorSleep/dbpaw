@@ -24,7 +24,7 @@
     "test:e2e:mock:p0": "playwright test connection-lifecycle sql-editor datagrid metadata-panel saved-queries",
     "test:e2e:mock:p1": "playwright test mongodb-browser redis-browser elasticsearch create-table tab-management connection-context-menu mock-flows",
     "test:e2e:mock:p2": "playwright test settings keyboard-shortcuts",
-    "test:rust:unit": "cargo test --manifest-path src-tauri/Cargo.toml --lib",
+    "test:rust:unit": "cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib",
     "test:integration": "bash ./scripts/test-integration.sh",
     "test:smoke": "bun run typecheck && bun run lint && bun run rust:check && bun run test:unit && bun run test:service && bun run test:rust:unit",
     "test:ci": "bun run typecheck && bun run lint && bun run test:unit && bun run test:service && bun run rust:check && bun run test:rust:unit",
