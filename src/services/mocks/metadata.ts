@@ -1,3 +1,4 @@
+import { mockConnections } from "./connections";
 import {
   TableMetadata,
   SchemaForeignKey,
@@ -628,6 +629,9 @@ export function handleMetadata<T extends MetadataCommand>(
     }
     case COMMANDS.GET_DRIVER_CAPABILITIES: {
       const a = args as CommandArgs<"get_driver_capabilities">;
+      if (mockConnections.some((c) => c.id === a.id && c.dbType === "jdbc")) {
+        return Promise.resolve(DriverCapabilities.QUERY_WITH_ID) as Promise<CommandReturn<T>>;
+      }
       return Promise.resolve(
         DriverCapabilities.ROUTINES |
           DriverCapabilities.EVENTS |

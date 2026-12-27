@@ -264,6 +264,18 @@ describe("useSqlExecution", () => {
     });
   });
 
+  test("structured cancellation is preserved when execution settles before the cancel command", async () => {
+    executeMock.mockRejectedValue({code:2004,category:"query",message:"JDBC query cancelled"});
+    const { result } = renderHook(() => useHarness());
+    await act(async () => {
+      await result.current.execute("tab-1", {sql:"SELECT 1",target:"document"});
+    });
+    const tab = result.current.tabs[0];
+    if (tab.type !== "editor") throw new Error("expected editor tab");
+    expect(tab.queryResults?.status).toBe("cancelled");
+    expect(tab.activeExecution).toBeUndefined();
+  });
+
   test("confirmed cancellation wins if the original promise settles later", async () => {
     const pending = deferred<typeof response>();
     executeMock.mockReturnValue(pending.promise);

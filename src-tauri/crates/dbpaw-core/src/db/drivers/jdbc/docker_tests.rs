@@ -118,6 +118,20 @@ async fn exercise(
     manager::store(root, "probe", profile, mssql).unwrap();
     let db = wait_for_connection(&form, root).await;
     db.test_connection().await.unwrap();
+    if name == "PostgreSQL" {
+        let long = db.execute_query_with_id("SELECT pg_sleep(12)".into(), Some("sleep"));
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            db.cancel_query("sleep").await.unwrap()
+        };
+        let (result, confirmed) = tokio::join!(long, stop);
+        assert!(confirmed);
+        assert_eq!(
+            result.unwrap_err().code(),
+            crate::error::codes::QUERY_CANCELLED
+        );
+        db.test_connection().await.unwrap();
+    }
     let query = |sql: &str| db.execute_query(sql.to_owned());
     let (ty, prefix) = if mssql {
         ("NVARCHAR", "N")

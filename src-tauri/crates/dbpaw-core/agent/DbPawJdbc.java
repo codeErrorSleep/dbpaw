@@ -99,17 +99,73 @@ class DbPawJdbc {
             try (Connection db = DriverManager.getConnection(config[1], props)) {
                 var agent = new DbPawJdbc(db);
                 reply(out, true);
-                String[] req;
-                while ((req = read(in)) != null) {
-                    try {
-                        reply(out, agent.run(req));
-                    } catch (SQLException | RuntimeException e) {
-                        reply(out, failure(e));
-                    }
-                }
+                agent.serve(in, out);
             }
         } catch (Exception e) {
             reply(out, failure(e));
+        }
+    }
+
+    private String activeId;
+    private Statement activeStatement;
+    private boolean cancelRequested;
+
+    // Rust serializes ordinary operations. Only cancellation may overlap a
+    // running statement. Clear the target before publishing its final reply.
+    void serve(BufferedReader in, DataOutputStream out) throws IOException {
+        var worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            while (true) {
+                String[] req = read(in);
+                if (req == null) return;
+                if ("cancel".equals(req[0])) {
+                    cancel(req[1]);
+                    continue;
+                }
+                synchronized (this) {
+                    activeId = "query".equals(req[0]) && req.length == 3 ? req[2] : null;
+                    cancelRequested = false;
+                }
+                worker.execute(() -> {
+                    Object result;
+                    try {
+                        result = run(req);
+                    } catch (SQLException | RuntimeException e) {
+                        result = failure(e);
+                        synchronized (this) {
+                            if (cancelRequested && e instanceof SQLException sql
+                                    && Set.of("57014", "HY008", "70100").contains(
+                                        Objects.toString(sql.getSQLState(), ""))) {
+                                result = Map.of("cancelled", true);
+                            }
+                        }
+                    } finally {
+                        synchronized (this) {
+                            activeId = null;
+                            activeStatement = null;
+                        }
+                    }
+                    try {
+                        reply(out, result);
+                    } catch (IOException e) {
+                        System.exit(1);
+                    }
+                });
+            }
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    private synchronized void cancel(String id) {
+        if (!id.equals(activeId)) return;
+        cancelRequested = true;
+        if (activeStatement != null) {
+            try {
+                activeStatement.cancel();
+            } catch (SQLException | RuntimeException ignored) {
+                // Unsupported cancellation leaves the actual SQL result authoritative.
+            }
         }
     }
 
@@ -268,6 +324,10 @@ class DbPawJdbc {
         result.put("success", true);
         long start = System.nanoTime();
         try (var st = db.createStatement()) {
+            synchronized (this) {
+                if (cancelRequested) return Map.of("cancelled", true);
+                activeStatement = st;
+            }
             if (!st.execute(sql)) {
                 result.put("rowCount", Math.max(0, st.getUpdateCount()));
             } else try (var rs = st.getResultSet()) {

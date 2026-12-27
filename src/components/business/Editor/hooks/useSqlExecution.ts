@@ -146,6 +146,14 @@ export function useSqlExecution({ tabs, setTabs, t }: UseSqlExecutionProps) {
           });
         } catch (error) {
           const parsed = parseError(error);
+          if (parsed.code === 2004) {
+            dispatch(tabId, {
+              type: "CANCEL_CONFIRMED",
+              executionId: snapshot.executionId,
+              elapsedMs: performance.now() - snapshot.startedAt,
+            });
+            return;
+          }
           console.error("execute_query failed:", parsed.message);
           dispatch(tabId, {
             type: "REJECTED",
