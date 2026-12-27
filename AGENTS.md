@@ -6,6 +6,8 @@ it never happens again.
 
 ## Rust / Cargo
 
+- Update `hickory-resolver`, `hickory-net`, and `hickory-proto` together. Cargo can resolve mismatched patch versions that fail to compile because the resolver expects missing network error variants.
+
 - An uncaught JDBC worker failure must terminate the agent. Replacing the worker leaves Rust waiting forever for the missing protocol reply.
 
 - Tauri injects `Channel<T>` as a command argument. Wrapping it in `Option` requires an unavailable Deserialize implementation. Pass a channel with a no-op listener when the caller does not need progress.
@@ -134,6 +136,8 @@ it never happens again.
   expose engine details through table metadata instead.
 
 ## Testing
+
+- In hook tests, wait for a distinct response value such as a returned cursor or key. An initially false loading flag can pass before the first request starts.
 
 - Use visible, exact connection names in editor setup. Hidden saved-query labels can contain the same connection name in parentheses and intercept a partial text locator.
 - Box large Rust command futures before joining multiple queries and cancellation in a debug test. Keeping them inline can overflow the default test thread stack.
