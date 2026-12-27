@@ -274,6 +274,7 @@ export function useTableClipboard({
             const key = `${targetRow}_${col}`;
             newChanges.set(key, {
               rowIndex: targetRow,
+              sourceRow: originalRow,
               sourceRowIndex: sourceRowIndex >= 0 ? sourceRowIndex : targetRow,
               column: col,
               originalValue,

@@ -30,7 +30,7 @@ ssh2 = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "socks"] }
 futures-util = "0.3"
 base64 = "0.22"
-duckdb = { version = "1.2.2", features = ["bundled"] }
+duckdb = { version = "~1.10506.1", features = ["bundled"] }
 oracle = "0.6"
 mongodb = "3.6"
 scylla = { version = "1.6", features = ["chrono-04"] }

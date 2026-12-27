@@ -88,3 +88,19 @@ describe("network proxy validation", () => {
     }
   });
 });
+
+test("JDBC profiles validate SSH and proxy before returning", () => {
+  const jdbc = form({ driver: "jdbc", host: "local_profile" });
+  expect(supportsNetworkProxy(jdbc)).toBe(true);
+  expect(validateConnectionFormInput(jdbc, "create")).toEqual([]);
+  const issues = validateConnectionFormInput(
+    { ...jdbc, sshEnabled: true },
+    "create",
+  );
+  expect(issues.map((x) => x.key)).toContain(
+    "connection.dialog.proxy.sshConflict",
+  );
+  expect(issues.map((x) => x.key)).toContain(
+    "connection.dialog.inputValidation.sshHostRequired",
+  );
+});

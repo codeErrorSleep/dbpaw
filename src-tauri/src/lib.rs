@@ -312,6 +312,7 @@ pub fn run() {
             commands::mongodb::mongodb_update_document,
             commands::mongodb::mongodb_delete_document,
             commands::jdbc::jdbc_inventory,
+            commands::jdbc::jdbc_apply_edits,
             commands::jdbc::jdbc_save_profile,
             commands::jdbc::jdbc_remove_profile,
             commands::jdbc::jdbc_set_mirror,

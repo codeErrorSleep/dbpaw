@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { jdbcChanges, jdbcDeletes } from "./jdbcEdits";
 import { api } from "@/services/api";
 import type { ColumnInfo } from "@/services/api";
 import {
@@ -21,6 +22,7 @@ import type { CellValue, TableContext, TableRow } from "../types";
 export interface PendingChange {
   rowIndex: number;
   sourceRowIndex: number;
+  sourceRow?: TableRow;
   column: string;
   originalValue: CellValue;
   newValue: string;
@@ -142,6 +144,8 @@ export function useCellEditing({
       setColumnComments({});
       return;
     }
+    let current = true;
+    setPrimaryKeys([]);
     api.metadata
       .getTableMetadata(
         tableContext.connectionId,
@@ -150,6 +154,7 @@ export function useCellEditing({
         tableContext.table,
       )
       .then((meta) => {
+        if (!current) return;
         const pks = meta.columns.filter((c) => c.primaryKey).map((c) => c.name);
         setPrimaryKeys(pks);
         setClickhouseEngine(meta.clickhouseExtra?.engine || null);
@@ -165,12 +170,16 @@ export function useCellEditing({
         setColumnComments(comments);
       })
       .catch((e) => {
+        if (!current) return;
         console.error("Failed to fetch primary keys:", e);
         setPrimaryKeys([]);
         setClickhouseEngine(null);
         setTableColumns([]);
         setColumnComments({});
       });
+    return () => {
+      current = false;
+    };
   }, [tableContext]);
 
   // Clear pending changes when data/page changes
@@ -182,19 +191,25 @@ export function useCellEditing({
     setDeleteDialogOpen(false);
     setIsDeleting(false);
     setSaveError(null);
-  }, [data.length, currentData.length, clearSelection]);
+  }, [
+    data.length,
+    currentData.length,
+    clearSelection,
+    tableContext?.connectionId,
+    tableContext?.schema,
+    tableContext?.table,
+    tableContext?.database,
+  ]);
 
   const isClickHouseDriver = tableContext?.driver === "clickhouse";
   const hasPrimaryKeys = primaryKeys.length > 0;
   const canInsert =
     !!tableContext &&
-    tableContext.driver !== "jdbc" &&
     (isClickHouseDriver
       ? isClickHouseMergeTreeEngine(clickhouseEngine)
       : hasPrimaryKeys);
   const canUpdateDelete =
     !!tableContext &&
-    tableContext.driver !== "jdbc" &&
     (isClickHouseDriver
       ? canMutateClickHouseTable(clickhouseEngine, primaryKeys)
       : hasPrimaryKeys);
@@ -264,6 +279,7 @@ export function useCellEditing({
         const next = new Map(prev);
         next.set(key, {
           rowIndex: row,
+          sourceRow: originalRow,
           sourceRowIndex: sourceRowIndex >= 0 ? sourceRowIndex : row,
           column: col,
           originalValue,
@@ -519,8 +535,9 @@ export function useCellEditing({
       return;
     }
 
-    const sql = buildDeleteSQL();
-    if (!sql) {
+    const jdbc = tableContext.driver === "jdbc";
+    const sql = jdbc ? "" : buildDeleteSQL();
+    if (!jdbc && !sql) {
       setDeleteDialogOpen(false);
       return;
     }
@@ -528,12 +545,20 @@ export function useCellEditing({
     setIsDeleting(true);
     setSaveError(null);
     try {
-      await api.query.execute(
-        tableContext.connectionId,
-        sql,
-        tableContext.database,
-        "table_view_save",
-      );
+      if (jdbc) {
+        await api.jdbc.applyEdits({
+          id: tableContext.connectionId,
+          schema: tableContext.schema,
+          table: tableContext.table,
+          edits: jdbcDeletes(currentData, selectedRows, primaryKeys),
+        });
+      } else
+        await api.query.execute(
+          tableContext.connectionId,
+          sql,
+          tableContext.database,
+          "table_view_save",
+        );
       setDeleteDialogOpen(false);
       const nextSelectedRows = new Set<number>();
       selectedRowsRef.current = nextSelectedRows;
@@ -553,6 +578,8 @@ export function useCellEditing({
     selectedRows,
     isDeleting,
     buildDeleteSQL,
+    currentData,
+    primaryKeys,
     refreshAfterMutation,
     selectedRowsRef,
     setSelectedRows,
@@ -565,6 +592,32 @@ export function useCellEditing({
 
     setIsSaving(true);
     setSaveError(null);
+
+    if (tableContext.driver === "jdbc") {
+      try {
+        if (!canUpdateDelete)
+          throw new Error("Refresh table metadata before saving");
+        await api.jdbc.applyEdits({
+          id: tableContext.connectionId,
+          schema: tableContext.schema,
+          table: tableContext.table,
+          edits: jdbcChanges(
+            data,
+            pendingChanges.values(),
+            insertDraftRows,
+            primaryKeys,
+          ),
+        });
+        setPendingChanges(new Map());
+        setInsertDraftRows([]);
+        await refreshAfterMutation();
+      } catch (e) {
+        setSaveError(errorMessage(e));
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
 
     let sqls: string[] = [];
     try {
@@ -611,6 +664,11 @@ export function useCellEditing({
   }, [
     tableContext,
     hasPendingChanges,
+    canUpdateDelete,
+    data,
+    pendingChanges,
+    insertDraftRows,
+    primaryKeys,
     generateUpdateSQL,
     generateInsertSQL,
     refreshAfterMutation,

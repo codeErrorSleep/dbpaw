@@ -115,6 +115,16 @@ pub trait DatabaseDriver: Send + Sync {
         order_by: Option<String>,
     ) -> DriverResult<TableDataResponse>;
     async fn execute_query(&self, sql: String) -> DriverResult<QueryResult>;
+    /// Apply a batch using typed parameters and original primary keys.
+    async fn apply_table_edits(
+        &self,
+        _schema: &str,
+        _table: &str,
+        _edits: &[super::jdbc::TableEdit],
+    ) -> DriverResult<()> {
+        Err(AppError::unsupported("Bound table edits require JDBC"))
+    }
+
     /// Cancel a query through the existing session, if supported.
     async fn cancel_query(&self, _query_id: &str) -> DriverResult<bool> {
         Ok(false)

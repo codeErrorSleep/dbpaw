@@ -3,7 +3,6 @@ use crate::models::ConnectionForm;
 use ssh2::Session;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
@@ -36,13 +35,11 @@ pub struct SshTunnel {
 }
 
 struct TunnelGuard {
-    running: AtomicBool,
     local_port: u16,
 }
 
 impl Drop for TunnelGuard {
     fn drop(&mut self) {
-        self.running.store(false, Ordering::Relaxed);
         // Connect to unblock accept
         let _ = TcpStream::connect(format!("127.0.0.1:{}", self.local_port));
     }
@@ -87,16 +84,14 @@ pub fn start_ssh_tunnel(config: &ConnectionForm) -> Result<SshTunnel, AppError> 
         .map_err(|e| AppError::internal(format!("Failed to bind local port: {}", e)))?;
     let local_port = listener.local_addr().unwrap().port();
 
-    let guard = Arc::new(TunnelGuard {
-        running: AtomicBool::new(true),
-        local_port,
-    });
-    let guard_clone = guard.clone();
+    let guard = Arc::new(TunnelGuard { local_port });
+    // The listener must not keep its own shutdown guard alive.
+    let guard_clone = Arc::downgrade(&guard);
 
     // Spawn acceptor thread
     thread::spawn(move || {
         for stream in listener.incoming() {
-            if !guard_clone.running.load(Ordering::Relaxed) {
+            if guard_clone.upgrade().is_none() {
                 break;
             }
 

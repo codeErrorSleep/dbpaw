@@ -215,6 +215,7 @@ describe("ConnectionDialog", () => {
         />,
       );
 
+      expect(container.querySelector("#ssh")).not.toBeNull();
       expect(container.querySelectorAll("#jdbc-profile")).toHaveLength(1);
       expect(container.querySelector("#password")).not.toBeNull();
       expect(container.querySelector("#host, #port, #database")).toBeNull();

@@ -132,6 +132,26 @@ async fn exercise(
         );
         db.test_connection().await.unwrap();
     }
+    if name == "PostgreSQL" {
+        for kind in ["http", "socks5"] {
+            proxy_roundtrip(&form, root, &binding, kind).await;
+        }
+        if let Ok(port) = std::env::var("IT_JDBC_SSH_PORT") {
+            let mut ssh = form.clone();
+            ssh.ssh_enabled = Some(true);
+            ssh.ssh_host = Some("127.0.0.1".into());
+            ssh.ssh_port = Some(port.parse().unwrap());
+            ssh.ssh_username = Some("jdbc-it".into());
+            ssh.ssh_password = Some(std::env::var("IT_JDBC_SSH_PASSWORD").unwrap());
+            let via = JdbcDriver::open(&ssh, root).await.unwrap();
+            let result = via
+                .execute_query("SELECT 'forwarded' AS label".into())
+                .await
+                .unwrap();
+            assert_eq!(result.data[0]["label"], "forwarded");
+            via.close().await;
+        }
+    }
     let query = |sql: &str| db.execute_query(sql.to_owned());
     let (ty, prefix) = if mssql {
         ("NVARCHAR", "N")
@@ -161,6 +181,20 @@ async fn exercise(
     assert_eq!(meta.columns.len(), 2);
     assert!(meta.columns[0].primary_key);
     assert!(meta.indexes.iter().any(|i| i.unique && i.columns == ["id"]));
+    let edits = serde_json::from_value::<Vec<super::TableEdit>>(serde_json::json!([
+        {"op":"insert","keys":{},"values":{"id":"3","txt":"test"}},
+        {"op":"update","keys":{"id":"3"},"values":{"txt":"O'Reilly"}},
+        {"op":"delete","keys":{"id":"3"},"values":{}}
+    ]))
+    .unwrap();
+    db.apply_table_edits(schema, "paw_one", &edits)
+        .await
+        .unwrap();
+    assert!(query("SELECT id FROM paw_one WHERE id=3")
+        .await
+        .unwrap()
+        .data
+        .is_empty());
     let child = db
         .get_table_metadata(schema.into(), "child".into())
         .await
@@ -205,6 +239,60 @@ async fn exercise(
     );
     db.close().await;
     assert!(db.test_connection().await.is_err());
+}
+
+async fn proxy_roundtrip(form: &ConnectionForm, root: &Path, binding: &str, kind: &'static str) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = form.clone();
+    config.proxy = Some(
+        serde_json::from_value(serde_json::json!({
+            "enabled":true, "kind":kind, "host":"127.0.0.1",
+            "port":listener.local_addr().unwrap().port()
+        }))
+        .unwrap(),
+    );
+    let target = binding.parse::<std::net::SocketAddr>().unwrap();
+    let proxy = tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let mut server = TcpStream::connect(target).await.unwrap();
+        if kind == "socks5" {
+            let mut hello = [0; 3];
+            client.read_exact(&mut hello).await.unwrap();
+            assert_eq!(hello, [5, 1, 0]);
+            client.write_all(&[5, 0]).await.unwrap();
+            let mut request = [0; 8];
+            client.read_exact(&mut request).await.unwrap();
+            assert_eq!(request, [5, 1, 0, 1, 127, 0, 0, 1]);
+            assert_eq!(client.read_u16().await.unwrap(), target.port());
+            client
+                .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+                .await
+                .unwrap();
+        } else {
+            let mut header = Vec::new();
+            while !header.ends_with(b"\r\n\r\n") {
+                header.push(client.read_u8().await.unwrap());
+            }
+            assert!(String::from_utf8(header)
+                .unwrap()
+                .starts_with(&format!("CONNECT {target} HTTP/1.1")));
+            client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+        }
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+    });
+    let db = JdbcDriver::open(&config, root).await.unwrap();
+    let rows = db
+        .execute_query("SELECT 'forwarded' AS label".into())
+        .await
+        .unwrap();
+    assert_eq!(rows.data[0]["label"], "forwarded");
+    db.close().await;
+    tokio::time::timeout(Duration::from_secs(5), proxy)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 async fn wait_for_connection(form: &ConnectionForm, root: &Path) -> JdbcDriver {

@@ -3,12 +3,15 @@ mod cancellation;
 #[cfg(test)]
 mod docker_tests;
 mod downloads;
+mod edits;
+pub use edits::TableEdit;
 pub mod manager;
 #[cfg(test)]
 mod preset_tests;
 mod properties;
 mod repository;
 mod transport;
+mod tunnel;
 
 use super::{conn_failed_error, DatabaseDriver, DriverCapabilities, DriverResult};
 use crate::{error::AppError, models::*};
@@ -37,12 +40,13 @@ pub struct Profile {
 pub struct JdbcDriver {
     child: Mutex<Option<Child>>,
     queries: cancellation::Queries,
+    tunnel: Mutex<Option<crate::network::NetworkTunnel>>,
 }
 
 pub(crate) fn profile_id(form: &ConnectionForm) -> DriverResult<&str> {
-    if crate::network::tunnel_enabled(form) || form.ssl == Some(true) {
+    if form.ssl == Some(true) {
         return Err(AppError::unsupported(
-            "JDBC requires direct connections. Configure TLS in the local JDBC profile.",
+            "Configure TLS in the local JDBC profile.",
         ));
     }
     let id = form.host.as_deref().unwrap_or_default();
@@ -60,7 +64,7 @@ impl JdbcDriver {
         let file = root.join(format!("{id}.json"));
         let bytes = std::fs::read(&file)
             .map_err(|_| AppError::validation(format!("Cannot read ~/.dbpaw/jdbc/{id}.json")))?;
-        let profile: Profile = serde_json::from_slice(&bytes)
+        let mut profile: Profile = serde_json::from_slice(&bytes)
             .map_err(|_| AppError::validation("Expected JDBC profile with class, url and jars"))?;
         if !profile.url.starts_with("jdbc:") || profile.class.is_empty() || profile.jars.is_empty()
         {
@@ -68,6 +72,7 @@ impl JdbcDriver {
         }
         properties::validate(&profile.properties)?;
         let jars = manager::jar_paths(root, &profile)?;
+        let tunnel = tunnel::forward(form, &mut profile).await?;
         let temp = tempfile::tempdir().map_err(|e| AppError::internal(e.to_string()))?;
         std::fs::write(
             temp.path().join("DbPawJdbc.class"),
@@ -93,6 +98,7 @@ impl JdbcDriver {
         let driver = Self {
             child: Mutex::new(Some(child)),
             queries: Default::default(),
+            tunnel: Mutex::new(tunnel),
         };
         let mut config = vec![
             profile.class.as_str(),
@@ -217,6 +223,16 @@ impl JdbcDriver {
 impl DatabaseDriver for JdbcDriver {
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::QUERY_WITH_ID
+    }
+    async fn apply_table_edits(
+        &self,
+        schema: &str,
+        table: &str,
+        edits: &[TableEdit],
+    ) -> DriverResult<()> {
+        let fields = edits::encode(schema, table, edits)?;
+        let args: Vec<_> = fields.iter().map(String::as_str).collect();
+        self.call::<bool>(&args).await.map(|_| ())
     }
     async fn cancel_query(&self, id: &str) -> DriverResult<bool> {
         Ok(self.queries.cancel(id).await)
@@ -377,6 +393,7 @@ impl DatabaseDriver for JdbcDriver {
             drop(child.stdin.take());
             let _ = timeout(Duration::from_secs(2), child.wait()).await;
         }
+        self.tunnel.lock().await.take();
     }
 }
 
@@ -409,6 +426,8 @@ mod tests {
         saved.port = Some(0);
         assert_eq!(normalize_connection_form(saved.clone()).unwrap().port, None);
         saved.ssh_enabled = Some(true);
+        assert_eq!(profile_id(&saved).unwrap(), "local_db-1");
+        saved.ssl = Some(true);
         assert!(profile_id(&saved).is_err());
         assert_eq!(
             crate::sql::query_guard::apply_default_limit("SELECT 1", Some("jdbc")),
@@ -428,6 +447,61 @@ mod tests {
         config.password = Some("a\tb\n密".into());
         let db = JdbcDriver::open(&config, dir.path()).await.unwrap();
         db.test_connection().await.unwrap();
+        db.execute_query(
+            "CREATE TABLE edit_probe (a BIGINT, b INT, txt VARCHAR(80), PRIMARY KEY(a,b))".into(),
+        )
+        .await
+        .unwrap();
+        let apply = |edits| serde_json::from_value::<Vec<TableEdit>>(edits).unwrap();
+        let insert = serde_json::json!({"op":"insert","keys":{},"values":{"A":"9007199254740993","B":"2","TXT":"before"}});
+        let update = serde_json::json!({"op":"update","keys":{"A":"9007199254740993","B":"2"},"values":{"TXT":"O'Reilly 中文"}});
+        db.apply_table_edits("PUBLIC", "EDIT_PROBE", &apply(serde_json::json!([insert])))
+            .await
+            .unwrap();
+        assert!(db
+            .apply_table_edits(
+                "PUBLIC",
+                "EDIT_PROBE",
+                &apply(serde_json::json!([update, insert]))
+            )
+            .await
+            .is_err());
+        assert_eq!(
+            db.execute_query("SELECT txt FROM edit_probe".into())
+                .await
+                .unwrap()
+                .data[0]["TXT"],
+            "before"
+        );
+        db.apply_table_edits("PUBLIC", "EDIT_PROBE", &apply(serde_json::json!([update])))
+            .await
+            .unwrap();
+        assert_eq!(
+            db.execute_query("SELECT txt FROM edit_probe".into())
+                .await
+                .unwrap()
+                .data[0]["TXT"],
+            "O'Reilly 中文"
+        );
+        let mut delete =
+            serde_json::json!({"op":"delete","keys":{"A":"9007199254740993"},"values":{}});
+        assert!(db
+            .apply_table_edits("PUBLIC", "EDIT_PROBE", &apply(serde_json::json!([delete])))
+            .await
+            .is_err());
+        delete["keys"]["B"] = serde_json::json!("2");
+        db.apply_table_edits("PUBLIC", "EDIT_PROBE", &apply(serde_json::json!([delete])))
+            .await
+            .unwrap();
+        assert!(db
+            .execute_query("SELECT * FROM edit_probe".into())
+            .await
+            .unwrap()
+            .data
+            .is_empty());
+        db.execute_query("DROP TABLE edit_probe".into())
+            .await
+            .unwrap();
         let ordering = db.execute_query("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME='DEFAULT_NULL_ORDERING'".into()).await.unwrap();
         assert_eq!(ordering.data[0]["SETTING_VALUE"], "HIGH");
         assert!(!db.can_replay_after_disconnect());

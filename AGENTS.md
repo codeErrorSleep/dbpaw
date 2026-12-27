@@ -104,6 +104,8 @@ it never happens again.
 
 ## Database Drivers
 
+- An SSH listener thread must hold only a weak reference to its shutdown guard. A strong reference prevents the last connection owner from releasing the listener.
+
 - Keep dbpaw-core independent of Tauri. Run cargo tests for both workspace members so moving a module into the core does not silently drop its tests from CI.
 - Never replay a JDBC operation after losing the agent response. The database may already have committed the write. Discard that session and reconnect on the next request.
 

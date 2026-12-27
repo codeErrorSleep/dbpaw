@@ -32,6 +32,23 @@ export const validateConnectionFormInput = (
 ): ConnectionValidationIssue[] => {
   const issues: ConnectionValidationIssue[] = validateNetworkProxy(form);
 
+  if (form.sshEnabled) {
+    if (!form.sshHost) {
+      issues.push({ key: "connection.dialog.inputValidation.sshHostRequired" });
+    }
+    if (!form.sshUsername) {
+      issues.push({
+        key: "connection.dialog.inputValidation.sshUsernameRequired",
+      });
+    }
+    if (!isPortInRange(form.sshPort)) {
+      issues.push({ key: "connection.dialog.inputValidation.sshPortRange" });
+    }
+    if (!form.sshPassword && !form.sshKeyPath) {
+      issues.push({ key: "connection.dialog.inputValidation.sshAuthRequired" });
+    }
+  }
+
   if (form.driver === "jdbc") {
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(form.host ?? "")) {
       issues.push({ key: "connection.dialog.inputValidation.jdbcProfile" });
@@ -193,23 +210,6 @@ export const validateConnectionFormInput = (
     !(form.sslCaCert || "").trim()
   ) {
     issues.push({ key: "connection.dialog.sslValidation.caRequired" });
-  }
-
-  if (form.sshEnabled) {
-    if (!form.sshHost) {
-      issues.push({ key: "connection.dialog.inputValidation.sshHostRequired" });
-    }
-    if (!form.sshUsername) {
-      issues.push({
-        key: "connection.dialog.inputValidation.sshUsernameRequired",
-      });
-    }
-    if (!isPortInRange(form.sshPort)) {
-      issues.push({ key: "connection.dialog.inputValidation.sshPortRange" });
-    }
-    if (!form.sshPassword && !form.sshKeyPath) {
-      issues.push({ key: "connection.dialog.inputValidation.sshAuthRequired" });
-    }
   }
 
   return issues;

@@ -25,7 +25,7 @@ path = "src/mcp/main.rs"
 
 [features]
 default = []
-dynamodb = ["dep:aws-sdk-dynamodb", "dep:aws-config", "dep:aws-credential-types"]
+dynamodb = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -38,7 +38,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-store = "2"
-tauri-plugin-updater = "2.10.0"
+tauri-plugin-updater = "2.14.1"
 tauri-plugin-process = "2.3.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -57,9 +57,6 @@ futures-util = "0.3"
 aes-gcm = "0.10"
 base64 = "0.22"
 redis = { version = "0.27", features = ["tokio-comp", "tokio-rustls-comp", "cluster-async", "sentinel"] }
-aws-sdk-dynamodb = { version = "1", optional = true }
-aws-config = { version = "1", optional = true }
-aws-credential-types = { version = "1", optional = true }
 urlencoding = "2.1"
 quick-xml = "0.37"
 fontique = { version = "0.9", default-features = false, features = ["system"] }
