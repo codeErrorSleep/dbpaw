@@ -1,3 +1,4 @@
+mod cache;
 #[cfg(test)]
 mod docker_tests;
 mod downloads;

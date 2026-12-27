@@ -4,7 +4,7 @@ use crate::error::AppError;
 use sha2::{Digest, Sha256};
 use std::{fs, io::Cursor, path::Path};
 
-fn maven_path(coordinate: &str) -> Result<String, AppError> {
+pub(super) fn maven_path(coordinate: &str) -> Result<String, AppError> {
     let parts: Vec<_> = coordinate.split(':').collect();
     let [group, artifact, version] = parts.as_slice() else {
         return Err(AppError::validation("Expected group:artifact:version"));

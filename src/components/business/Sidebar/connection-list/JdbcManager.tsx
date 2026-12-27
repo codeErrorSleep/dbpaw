@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/errors";
 import jdbcPresets from "@/lib/jdbc-presets.json";
+import { JdbcCachePicker } from "./JdbcCachePicker";
 import { JdbcProgressLabel } from "./JdbcProgressLabel";
 import type { JdbcProgress } from "@/services/types/jdbc";
 import { jdbcApi } from "@/services/api/jdbc";
@@ -65,6 +66,14 @@ export function JdbcManager({
   const [reload, setReload] = useState(0);
   const { id, profile, editing, coordinate } = draft;
   const profiles = inventory?.profiles ?? [];
+  const cached = inventory?.cache.find(
+    (entry) => entry.coordinate === coordinate.trim(),
+  );
+  const saveLabel = !coordinate.trim()
+    ? "save"
+    : cached
+      ? "saveCached"
+      : "saveDownload";
   const validId = /^[a-zA-Z0-9_-]{1,80}$/.test(id);
   const update = (patch: Partial<JdbcProfile>) =>
     setDraft((prev) => ({ ...prev, profile: { ...prev.profile, ...patch } }));
@@ -317,6 +326,13 @@ export function JdbcManager({
                 </span>
               </div>
               <div className="grid min-w-0 gap-2 border-t pt-3">
+                <JdbcCachePicker
+                  cache={inventory.cache}
+                  selected={cached?.coordinate ?? ""}
+                  onSelect={(coordinate) =>
+                    setDraft((prev) => ({ ...prev, coordinate }))
+                  }
+                />
                 <Label htmlFor="jdbc-coordinate">{text("coordinate")}</Label>
                 <div className="flex flex-wrap gap-2">
                   <Input
@@ -335,10 +351,11 @@ export function JdbcManager({
                     onClick={() =>
                       run("downloading", async () => {
                         await download();
+                        setInventory(await api.inventory());
                       })
                     }
                   >
-                    {text("download")}
+                    {text(cached ? "useCached" : "download")}
                   </Button>
                   {isTauri() && (
                     <Button
@@ -436,14 +453,17 @@ export function JdbcManager({
                     }
                     onClick={save}
                   >
-                    {text(coordinate.trim() ? "saveDownload" : "save")}
+                    {text(saveLabel)}
                   </Button>
                 )}
               </div>
             </fieldset>
           )}
           {busy && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p
+              role="status"
+              className="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-md border bg-background p-2 text-sm shadow-sm"
+            >
               {text(busy)}{" "}
               {busy !== "saving" && <JdbcProgressLabel progress={progress} />}
             </p>

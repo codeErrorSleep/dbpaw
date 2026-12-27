@@ -1,4 +1,9 @@
 export const jdbc = {
+  cache: "Local driver cache",
+  pickCache: "Choose a version to fill in the coordinate",
+  verifyHint: "DbPaw checks the JAR before use. A missing receipt or damaged file requires network access for repair.",
+  useCached: "Verify and add",
+  saveCached: "Verify and use",
   attempt: "Attempt {{attempt}}",
   transfer: "Download progress",
   metadata: "Fetching file details…",

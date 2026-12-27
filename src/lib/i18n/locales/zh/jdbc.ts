@@ -1,4 +1,9 @@
 export const jdbc = {
+  cache: "本地驱动缓存",
+  pickCache: "选择版本填入 Maven 坐标",
+  verifyHint: "使用前会校验 JAR，校验记录缺失或文件损坏时会联网修复。",
+  useCached: "校验并添加",
+  saveCached: "校验并使用",
   attempt: "第 {{attempt}} 次尝试",
   transfer: "下载进度",
   metadata: "正在获取文件信息…",

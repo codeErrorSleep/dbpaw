@@ -9,6 +9,7 @@ export interface JdbcEntry {
   ready: boolean;
 }
 export interface JdbcInventory {
+  cache: { coordinate: string; bytes: number }[];
   cachedJar?: string | null;
   profiles: JdbcEntry[];
   invalid: string[];

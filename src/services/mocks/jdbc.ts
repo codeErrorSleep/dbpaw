@@ -8,6 +8,7 @@ import type {
 const jars = new Map<string, string>();
 const data: JdbcInventory = {
   profiles: [],
+  cache: [],
   invalid: [],
   java: null,
   managed: false,
@@ -40,6 +41,11 @@ export function handleJdbc(
     case COMMANDS.JDBC_INVENTORY:
       return Promise.resolve({
         ...structuredClone(data),
+        cache: coordinate
+          ? []
+          : [...jars.keys()]
+              .sort()
+              .map((key) => ({ coordinate: key, bytes: 1048576 })),
         cachedJar: jars.get(coordinate ?? "") ?? null,
       });
     case COMMANDS.JDBC_INSTALL_RUNTIME:

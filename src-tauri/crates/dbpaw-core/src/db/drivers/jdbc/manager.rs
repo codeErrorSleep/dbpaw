@@ -1,5 +1,5 @@
 pub use super::transport::Progress;
-use super::{downloads, Profile};
+use super::{cache, downloads, Profile};
 use crate::error::AppError;
 use serde::Serialize;
 use std::{
@@ -96,6 +96,7 @@ pub struct Entry {
 pub struct Inventory {
     #[serde(rename = "cachedJar")]
     cached_jar: Option<String>,
+    cache: Vec<cache::Artifact>,
     profiles: Vec<Entry>,
     invalid: Vec<String>,
     java: Option<String>,
@@ -152,11 +153,19 @@ pub async fn inventory(coordinate: Option<&str>) -> Result<Inventory, AppError> 
         }
     }
     profiles.sort_by(|a, b| a.id.cmp(&b.id));
+    // The preset form only needs one verified JAR. The manager lists all
+    // versions without hashing every driver each time the dialog opens.
+    let cache_root = root.clone();
+    let coordinate = coordinate.map(str::to_owned);
+    let (cached_jar, cache) = tokio::task::spawn_blocking(move || match coordinate {
+        Some(coord) => downloads::cached(&cache_root, &coord).map(|jar| (jar, Vec::new())),
+        None => Ok((None, cache::list(&cache_root))),
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))??;
     Ok(Inventory {
-        cached_jar: match coordinate {
-            Some(coord) => downloads::cached(&root, coord)?,
-            None => None,
-        },
+        cached_jar,
+        cache,
         profiles,
         invalid,
         java: version(&java_path(&root)).await,

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { collectRuntimeErrors } from "./runtime-errors";
 
 test("manage a JDBC driver from the connection form", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
   const errors = collectRuntimeErrors(page);
   await page.goto("/");
   await page.getByRole("button", { name: "New Connection" }).click();
@@ -13,6 +14,7 @@ test("manage a JDBC driver from the connection form", async ({ page }) => {
   await expect(
     dialog.getByRole("progressbar", { name: "Download progress" }),
   ).toHaveAttribute("value", "50");
+  await expect(dialog.getByRole("progressbar")).toBeInViewport();
   await expect(dialog.getByText(/DbPaw managed/)).toBeVisible();
   await dialog.getByLabel("Database preset").selectOption("PostgreSQL");
   await expect(dialog.getByLabel("Driver class")).toHaveValue(
@@ -43,6 +45,19 @@ test("manage a JDBC driver from the connection form", async ({ page }) => {
   await expect(dialog.getByText(/Delete this profile/)).toBeVisible();
   await remove.click();
   await expect(dialog.getByLabel("Saved profiles")).toHaveValue("");
+  // Removing a profile keeps the versioned JAR available for offline reuse.
+  const cache = dialog.getByLabel("Local driver cache");
+  await expect(cache).toBeVisible();
+  await expect(dialog.getByText("1 JAR · 1.0 MiB")).toBeVisible();
+  const coordinate = await cache.locator("option").last().getAttribute("value");
+  expect(coordinate).toMatch(/^org.postgresql:postgresql:/);
+  await cache.selectOption(coordinate!);
+  await expect(dialog.getByLabel("Maven Central coordinate")).toHaveValue(
+    coordinate!,
+  );
+  await dialog.getByRole("button", { name: "Verify and add" }).click();
+  await expect(dialog.getByText(/^maven\/org.postgresql/)).toBeVisible();
+  await expect(dialog.getByLabel("Maven Central coordinate")).toHaveValue("");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.locator("#jdbc-profile")).toHaveValue("");
   errors.assertClean("JDBC manager");

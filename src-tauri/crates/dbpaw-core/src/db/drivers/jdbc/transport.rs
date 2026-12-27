@@ -149,10 +149,10 @@ async fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        io::{Read, Write},
+    use std::sync::Mutex;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
         net::TcpListener,
-        sync::Mutex,
     };
 
     #[test]
@@ -170,30 +170,36 @@ mod tests {
 
     // A plain HTTP client is injected only for this loopback fixture.
     async fn simulate(responses: Vec<&'static str>) -> (Result<Vec<u8>, AppError>, Vec<Progress>) {
-        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/artifact", server.local_addr().unwrap());
-        let task = std::thread::spawn(move || {
+        let serve = async move {
             for response in responses {
-                let (mut socket, _) = server.accept().unwrap();
-                let mut buf = [0; 2048];
-                socket.read_exact(&mut buf[..4]).unwrap();
-                assert_eq!(&buf[..4], b"GET ");
-                let mut headers = Vec::new();
-                while !headers.ends_with(b"\r\n\r\n") {
-                    let count = socket.read(&mut buf).unwrap();
-                    assert!(count > 0);
-                    headers.extend_from_slice(&buf[..count]);
-                }
-                write!(socket, "HTTP/1.1 {response}").unwrap();
+                let (mut socket, _) = server.accept().await.unwrap();
+                let mut lines = BufReader::new(&mut socket).lines();
+                assert!(lines
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .starts_with("GET "));
+                while !lines.next_line().await.unwrap().unwrap().is_empty() {}
+                socket
+                    .write_all(format!("HTTP/1.1 {response}").as_bytes())
+                    .await
+                    .unwrap();
             }
-        });
+        };
         let events = Mutex::new(Vec::new());
         let client = Client::builder().no_proxy().build().unwrap();
-        let result = get(&client, &url, 5, Phase::Download, &|p| {
-            events.lock().unwrap().push(p)
+        // A regression in the attempt count should fail quickly instead of leaving
+        // a fixture thread blocked forever waiting for the next connection.
+        let result = tokio::time::timeout(Duration::from_secs(10), async {
+            let report = |p| events.lock().unwrap().push(p);
+            let (_, result) = tokio::join!(serve, get(&client, &url, 5, Phase::Download, &report));
+            result
         })
-        .await;
-        task.join().unwrap();
+        .await
+        .unwrap();
         (result, events.into_inner().unwrap())
     }
 
