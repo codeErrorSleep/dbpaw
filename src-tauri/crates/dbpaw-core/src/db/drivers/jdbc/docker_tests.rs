@@ -48,7 +48,9 @@ async fn exercise(
     let presets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/lib/jdbc-presets.json");
     let presets: Vec<Preset> = serde_json::from_slice(&std::fs::read(presets).unwrap()).unwrap();
     let preset = presets.into_iter().find(|p| p.name == name).unwrap();
-    let jar = downloads::maven(root, &preset.coordinate).await.unwrap();
+    let jar = downloads::maven(root, &preset.coordinate, &|_| {})
+        .await
+        .unwrap();
     assert_eq!(
         downloads::cached(root, &preset.coordinate)
             .unwrap()

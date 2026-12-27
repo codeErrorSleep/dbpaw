@@ -1,4 +1,4 @@
-import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import {
   getImportDriverCapability,
   type ImportDriverCapability,
@@ -11,6 +11,10 @@ import type { CommandMap, CommandArgs, CommandReturn } from "../commands";
 const isMockModeEnabled = () => {
   return import.meta.env.VITE_USE_MOCK === "true";
 };
+
+export function progressChannel<T>(onmessage: (event: T) => void = () => {}) {
+  return isTauri() ? new Channel<T>(onmessage) : { onmessage };
+}
 
 // Single typed overload — args and return constrained by CommandMap
 export function invoke<C extends keyof CommandMap>(

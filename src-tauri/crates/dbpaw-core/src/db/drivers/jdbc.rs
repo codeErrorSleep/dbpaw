@@ -2,6 +2,7 @@
 mod docker_tests;
 mod downloads;
 pub mod manager;
+mod transport;
 
 use super::{conn_failed_error, DatabaseDriver, DriverResult};
 use crate::{error::AppError, models::*};

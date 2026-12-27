@@ -14,6 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/errors";
 import jdbcPresets from "@/lib/jdbc-presets.json";
+import { JdbcProgressLabel } from "./JdbcProgressLabel";
+import type { JdbcProgress } from "@/services/types/jdbc";
 import { jdbcApi } from "@/services/api/jdbc";
 import { isTauri } from "@/services/platform";
 import type {
@@ -57,6 +59,7 @@ export function JdbcManager({
   const [visible, setVisible] = useState(false);
   const [draft, setDraft] = useState(() => draftFor());
   const [busy, setBusy] = useState("");
+  const [progress, setProgress] = useState<JdbcProgress>();
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [reload, setReload] = useState(0);
@@ -92,6 +95,7 @@ export function JdbcManager({
   };
   const run = async (label: string, action: () => Promise<void>) => {
     setError("");
+    setProgress(undefined);
     setBusy(label);
     setConfirm(false);
     try {
@@ -111,7 +115,8 @@ export function JdbcManager({
     }));
     return jars;
   };
-  const download = async () => addJars([await api.download(coordinate.trim())]);
+  const download = async () =>
+    addJars([await api.download(coordinate.trim(), setProgress)]);
   const save = () =>
     run(coordinate.trim() ? "downloading" : "saving", async () => {
       const jars = coordinate.trim() ? await download() : profile.jars;
@@ -218,7 +223,7 @@ export function JdbcManager({
                     loading={busy === "installing"}
                     onClick={() =>
                       run("installing", async () => {
-                        await api.install();
+                        await api.install(setProgress);
                         setInventory(await api.inventory());
                       })
                     }
@@ -439,7 +444,8 @@ export function JdbcManager({
           )}
           {busy && (
             <p role="status" className="text-sm text-muted-foreground">
-              {text(busy)}
+              {text(busy)}{" "}
+              {busy !== "saving" && <JdbcProgressLabel progress={progress} />}
             </p>
           )}
           {error && (

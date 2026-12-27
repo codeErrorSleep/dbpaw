@@ -10,6 +10,9 @@ test("manage a JDBC driver from the connection form", async ({ page }) => {
   await manage.click();
   const dialog = page.getByRole("dialog", { name: "JDBC driver manager" });
   await dialog.getByRole("button", { name: "Install JRE 21" }).click();
+  await expect(
+    dialog.getByRole("progressbar", { name: "Download progress" }),
+  ).toHaveAttribute("value", "50");
   await expect(dialog.getByText(/DbPaw managed/)).toBeVisible();
   await dialog.getByLabel("Database preset").selectOption("PostgreSQL");
   await expect(dialog.getByLabel("Driver class")).toHaveValue(
@@ -72,6 +75,9 @@ test("create from JDBC presets, install once and reuse the cached driver", async
   await dialog
     .getByRole("button", { name: "Install missing components" })
     .click();
+  await expect(
+    dialog.getByRole("progressbar", { name: "Download progress" }),
+  ).toBeVisible();
   await expect(dialog.getByText("Java and driver ready")).toBeVisible();
   await dialog.locator("#jdbc-port").fill("65536");
   await expect(connect).toBeDisabled();

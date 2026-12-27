@@ -6,6 +6,8 @@ it never happens again.
 
 ## Rust / Cargo
 
+- Tauri injects `Channel<T>` as a command argument. Wrapping it in `Option` requires an unavailable Deserialize implementation. Pass a channel with a no-op listener when the caller does not need progress.
+
 - Check actual disk usage before estimating build-cache savings. Cargo package clean dry runs can list the same DuckDB paths twice. Deduplicate paths and account for hard links before reporting reclaimable space.
 
 - Compile the JDBC agent at build time with JDK 17+ and test it with the managed JRE. Launching a Java source file requires a compiler and fails on JRE-only installations.
@@ -49,7 +51,7 @@ it never happens again.
 
 ## Frontend / TypeScript
 
-- `src/services/api/core.ts` is the **only** file that calls `invoke()`. Never
+- `src/services/api/core.ts` is the **only** file that imports `@tauri-apps/api/core`, including for progress channels. Never
   call `@tauri-apps/api/core` invoke directly from components or other services.
   Domain wrappers live in `src/services/api/{query,metadata,redis,...}.ts`.
 - `invoke()` in `src/services/api/core.ts` has a single typed overload

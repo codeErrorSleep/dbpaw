@@ -15,3 +15,12 @@ export interface JdbcInventory {
   java: string | null;
   managed: boolean;
 }
+
+export interface JdbcProgress {
+  phase: "metadata" | "download" | "verify" | "unpack";
+  attempt: number;
+  received: number;
+  total: number | null;
+}
+
+export type JdbcProgressSink = { onmessage: (event: JdbcProgress) => void };

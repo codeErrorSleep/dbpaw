@@ -10,6 +10,8 @@ import {
   type JdbcSetup,
 } from "@/lib/connection-form/jdbc";
 import { errorMessage } from "@/lib/errors";
+import { JdbcProgressLabel } from "./JdbcProgressLabel";
+import type { JdbcProgress } from "@/services/types/jdbc";
 import { jdbcApi } from "@/services/api/jdbc";
 
 const api = jdbcApi.jdbc;
@@ -32,6 +34,7 @@ export function JdbcSetupFields({
   const { preset } = setup;
   const [status, setStatus] = useState<Status>("checking");
   const [missing, setMissing] = useState<string[]>([]);
+  const [progress, setProgress] = useState<JdbcProgress>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [approved, setApproved] = useState(false);
@@ -44,7 +47,11 @@ export function JdbcSetupFields({
 
   useEffect(() => {
     let active = true;
+    function report(event: JdbcProgress) {
+      if (active) setProgress(event);
+    }
     async function prepare() {
+      setProgress(undefined);
       setStatus("checking");
       setError("");
       const inventory = await api.inventory(preset.coordinate);
@@ -59,12 +66,15 @@ export function JdbcSetupFields({
       }
       if (!inventory.java) {
         setStatus("installing");
-        await api.install();
+        await api.install(report);
         if (!active) return;
       }
-      if (!inventory.cachedJar) setStatus("downloading");
+      if (!inventory.cachedJar) {
+        setProgress(undefined);
+        setStatus("downloading");
+      }
       const jar =
-        inventory.cachedJar ?? (await api.download(preset.coordinate));
+        inventory.cachedJar ?? (await api.download(preset.coordinate, report));
       if (!active) return;
       setForm((current) =>
         current.jdbcSetup?.preset === preset
@@ -154,6 +164,7 @@ export function JdbcSetupFields({
           <>
             <Loader2 className="size-4 animate-spin" />
             {t(`connection.dialog.jdbc.${status}`)}
+            <JdbcProgressLabel progress={progress} />
           </>
         )}
         {status === "ready" && (

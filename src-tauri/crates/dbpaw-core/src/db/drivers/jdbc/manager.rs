@@ -1,3 +1,4 @@
+pub use super::transport::Progress;
 use super::{downloads, Profile};
 use crate::error::AppError;
 use serde::Serialize;
@@ -230,11 +231,14 @@ pub fn remove(id: &str) -> Result<(), AppError> {
     fs::remove_file(path).map_err(io_error)
 }
 
-pub async fn download(coordinate: &str) -> Result<String, AppError> {
-    downloads::maven(&root()?, coordinate).await
+pub async fn download(
+    coordinate: &str,
+    report: impl Fn(Progress) + Send + Sync,
+) -> Result<String, AppError> {
+    downloads::maven(&root()?, coordinate, &report).await
 }
-pub async fn install() -> Result<(), AppError> {
-    downloads::install(&root()?).await
+pub async fn install(report: impl Fn(Progress) + Send + Sync) -> Result<(), AppError> {
+    downloads::install(&root()?, &report).await
 }
 
 #[cfg(test)]

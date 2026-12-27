@@ -1,6 +1,6 @@
 use crate::{error::AppError, state::AppState};
 use dbpaw_core::db::drivers::jdbc::{manager, Profile};
-use tauri::State;
+use tauri::{ipc::Channel, State};
 
 #[tauri::command]
 pub async fn jdbc_inventory(coordinate: Option<String>) -> Result<manager::Inventory, AppError> {
@@ -48,12 +48,22 @@ pub async fn jdbc_remove_profile(state: State<'_, AppState>, id: String) -> Resu
     manager::remove(&id)
 }
 
-#[tauri::command]
-pub async fn jdbc_download(coordinate: String) -> Result<String, AppError> {
-    manager::download(&coordinate).await
+fn reporter(channel: Channel<manager::Progress>) -> impl Fn(manager::Progress) {
+    move |progress| {
+        // Closing a dialog must not turn a verified installation into an error.
+        let _ = channel.send(progress);
+    }
 }
 
 #[tauri::command]
-pub async fn jdbc_install_runtime() -> Result<(), AppError> {
-    manager::install().await
+pub async fn jdbc_download(
+    coordinate: String,
+    progress: Channel<manager::Progress>,
+) -> Result<String, AppError> {
+    manager::download(&coordinate, reporter(progress)).await
+}
+
+#[tauri::command]
+pub async fn jdbc_install_runtime(progress: Channel<manager::Progress>) -> Result<(), AppError> {
+    manager::install(reporter(progress)).await
 }

@@ -1,4 +1,9 @@
 export const jdbc = {
+  attempt: "第 {{attempt}} 次尝试",
+  transfer: "下载进度",
+  metadata: "正在获取文件信息…",
+  verify: "正在校验文件…",
+  unpack: "正在解压运行时…",
   quick: "JDBC 数据库预设",
   checking: "正在检查 Java 和数据库驱动…",
   missingDeps: "连接此数据库还需要安装",

@@ -1,5 +1,9 @@
 import { COMMANDS } from "../commands";
-import type { JdbcInventory, JdbcProfile } from "../types/jdbc";
+import type {
+  JdbcInventory,
+  JdbcProfile,
+  JdbcProgressSink,
+} from "../types/jdbc";
 
 const jars = new Map<string, string>();
 const data: JdbcInventory = {
@@ -9,6 +13,18 @@ const data: JdbcInventory = {
   managed: false,
 };
 
+async function transfer(progress?: JdbcProgressSink) {
+  if (!progress) return;
+  progress.onmessage({
+    phase: "download",
+    attempt: 1,
+    received: 512,
+    total: 1024,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  progress.onmessage({ phase: "verify", attempt: 1, received: 0, total: null });
+}
+
 export function handleJdbc(
   cmd: string,
   args: {
@@ -16,6 +32,7 @@ export function handleJdbc(
     profile?: JdbcProfile;
     replace?: boolean;
     coordinate?: string;
+    progress?: JdbcProgressSink;
   } = {},
 ) {
   const { id, profile, coordinate } = args;
@@ -26,14 +43,18 @@ export function handleJdbc(
         cachedJar: jars.get(coordinate ?? "") ?? null,
       });
     case COMMANDS.JDBC_INSTALL_RUNTIME:
-      data.java = "21.0.10";
-      data.managed = true;
-      return Promise.resolve();
+      return transfer(args.progress).then(() => {
+        data.java = "21.0.10";
+        data.managed = true;
+      });
     case COMMANDS.JDBC_DOWNLOAD: {
       if (!coordinate) return Promise.reject(new Error("Missing coordinate"));
       const jar = "maven/" + coordinate.split(":").join("-") + ".jar";
-      jars.set(coordinate, jar);
-      return Promise.resolve(jar);
+      if (jars.has(coordinate)) return Promise.resolve(jars.get(coordinate));
+      return transfer(args.progress).then(() => {
+        jars.set(coordinate, jar);
+        return jar;
+      });
     }
     case COMMANDS.JDBC_SAVE_PROFILE:
       if (!id || !profile) return Promise.reject(new Error("Invalid profile"));

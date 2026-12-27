@@ -1,4 +1,9 @@
 export const jdbc = {
+  attempt: "Attempt {{attempt}}",
+  transfer: "Download progress",
+  metadata: "Fetching file details…",
+  verify: "Verifying file…",
+  unpack: "Extracting runtime…",
   quick: "JDBC presets",
   checking: "Checking Java and the driver…",
   missingDeps: "Required for this connection",

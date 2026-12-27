@@ -95,8 +95,8 @@ export interface CommandMap {
   jdbc_inventory: { args: { coordinate?: string }; return: import("../types/jdbc").JdbcInventory };
   jdbc_save_profile: { args: { id: string; profile: import("../types/jdbc").JdbcProfile; replace: boolean }; return: void };
   jdbc_remove_profile: { args: { id: string }; return: void };
-  jdbc_download: { args: { coordinate: string }; return: string };
-  jdbc_install_runtime: { args: Record<string, never>; return: void };
+  jdbc_download: { args: { coordinate: string; progress: import("../types/jdbc").JdbcProgressSink }; return: string };
+  jdbc_install_runtime: { args: { progress: import("../types/jdbc").JdbcProgressSink }; return: void };
   // ── Query ──────────────────────────────────────────────────────────────
   analyze_sql_risk: {
     args: { sql: string };
