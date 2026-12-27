@@ -169,9 +169,10 @@ async fn exercise(
     .await
     .unwrap();
     assert_eq!(write.row_count, 2);
-    query("CREATE TABLE child(pid BIGINT, FOREIGN KEY (pid) REFERENCES paw_one(id))")
+    query("CREATE TABLE child(pid BIGINT, CONSTRAINT fk_child FOREIGN KEY (pid) REFERENCES paw_one(id) ON DELETE CASCADE)")
         .await
         .unwrap();
+    query("CREATE INDEX idx_child ON child(pid)").await.unwrap();
     let tables = db.list_tables(Some(schema.into())).await.unwrap();
     assert!(tables.iter().any(|t| t.name == "paw_one"));
     let meta = db
@@ -200,6 +201,29 @@ async fn exercise(
         .await
         .unwrap();
     assert_eq!(child.foreign_keys[0].referenced_table, "paw_one");
+    assert_eq!(child.foreign_keys[0].on_delete.as_deref(), Some("CASCADE"));
+    assert!(child
+        .indexes
+        .iter()
+        .any(|idx| idx.name == "idx_child" && idx.index_type.is_some()));
+    assert!(
+        meta.columns[1].r#type.contains("(40)"),
+        "{:?}",
+        meta.columns
+    );
+    let ddl = db
+        .get_table_ddl(schema.into(), "child".into())
+        .await
+        .unwrap();
+    assert!(
+        ddl.contains("fk_child") && ddl.contains("ON DELETE CASCADE") && ddl.contains("idx_child"),
+        "{ddl}"
+    );
+    assert_eq!(
+        ddl.contains("JDBC metadata preview"),
+        !schema.is_empty(),
+        "{ddl}"
+    );
     let page = db
         .get_table_data(
             schema.into(),

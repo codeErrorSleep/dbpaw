@@ -187,6 +187,7 @@ class DbPawJdbc {
             case "tables" -> tables(a[1]);
             case "columns" -> columns(a[1], a[2]);
             case "metadata" -> metadata(a[1], a[2]);
+            case "definition" -> definition(a[1], a[2], a[3]);
             case "query" -> query(a[1]);
             case "page" -> page(a);
             case "edits" -> edits(a);
@@ -230,19 +231,50 @@ class DbPawJdbc {
         return list;
     }
 
-    Map<String,Object> columns(String schema, String table) throws SQLException {
-        var keys = new HashSet<String>();
+    static boolean matches(ResultSet row, String prefix, String schema, String table) throws SQLException {
+        return table.equals(row.getString(prefix+"TABLE_NAME"))
+                && schema.equals(Objects.toString(row.getString(prefix+"TABLE_SCHEM"), ""));
+    }
+
+    List<String> primaryKeys(String schema, String table) throws SQLException {
+        var keys = new TreeMap<Integer,String>();
         try (var rows = meta.getPrimaryKeys(db.getCatalog(), schema.isEmpty() ? null : schema, table)) {
-            while (rows.next()) keys.add(rows.getString("COLUMN_NAME"));
+            while (rows.next()) {
+                if (matches(rows, "", schema, table))
+                    keys.put(rows.getInt("KEY_SEQ"), rows.getString("COLUMN_NAME"));
+            }
         } catch (SQLFeatureNotSupportedException ignored) {}
+        return List.copyOf(keys.values());
+    }
+
+    static String columnType(ResultSet rows) throws SQLException {
+        String type = rows.getString("TYPE_NAME");
+        if (type == null || type.isBlank()) return "UNKNOWN";
+        int size = rows.getInt("COLUMN_SIZE");
+        if (size <= 0 || type.contains("(")) return type;
+        // DATA_TYPE alone also matches text, enums and vendor aliases.
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "VARCHAR", "NVARCHAR", "CHAR", "NCHAR", "VARCHAR2", "NVARCHAR2",
+                 "CHARACTER VARYING", "CHARACTER", "BINARY", "VARBINARY", "BINARY VARYING" ->
+                size >= 1000000000 ? type : type+"("+size+")";
+            case "NUMERIC", "DECIMAL", "NUMBER" -> {
+                int scale = rows.getInt("DECIMAL_DIGITS");
+                yield rows.wasNull() || size > 1000 ? type : type+"("+size+","+scale+")";
+            }
+            default -> type;
+        };
+    }
+
+    Map<String,Object> columns(String schema, String table) throws SQLException {
+        var keys = primaryKeys(schema, table);
         var list = new ArrayList<Object>();
         try (var rows = meta.getColumns(db.getCatalog(), pattern(schema), pattern(table), "%")) {
             while (rows.next()) {
-                if (!table.equals(rows.getString("TABLE_NAME"))) continue;
+                if (!matches(rows, "", schema, table)) continue;
                 String name = rows.getString("COLUMN_NAME");
                 var col = new LinkedHashMap<String,Object>();
                 col.put("name", name);
-                col.put("type", rows.getString("TYPE_NAME"));
+                col.put("type", columnType(rows));
                 col.put("nullable", rows.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls);
                 col.put("primaryKey", keys.contains(name));
                 col.put("defaultValue", rows.getString("COLUMN_DEF"));
@@ -250,39 +282,92 @@ class DbPawJdbc {
                 list.add(col);
             }
         }
-        return Map.of("columns", list);
+        return Map.of("columns", list, "primaryKeys", keys);
     }
 
-    Object metadata(String schema, String table) throws SQLException {
+    static String rule(int code) {
+        return switch (code) {
+            case DatabaseMetaData.importedKeyCascade -> "CASCADE";
+            case DatabaseMetaData.importedKeyRestrict -> "RESTRICT";
+            case DatabaseMetaData.importedKeySetNull -> "SET NULL";
+            case DatabaseMetaData.importedKeyNoAction -> "NO ACTION";
+            case DatabaseMetaData.importedKeySetDefault -> "SET DEFAULT";
+            default -> null;
+        };
+    }
+
+    Map<String,Object> metadata(String schema, String table) throws SQLException {
         var result = new HashMap<>(columns(schema, table));
-        var indexes = new LinkedHashMap<String,Object>();
-        var indexColumns = new HashMap<String,List<String>>();
+        var indexes = new LinkedHashMap<String,Map<String,Object>>();
+        var indexColumns = new HashMap<String,TreeMap<Integer,String>>();
+        var incomplete = new HashSet<String>();
         var foreignKeys = new ArrayList<Object>();
         String scope = schema.isEmpty() ? null : schema;
         try (var rows = meta.getIndexInfo(db.getCatalog(), scope, table, false, true)) {
             while (rows.next()) {
+                if (!matches(rows, "", schema, table)) continue;
                 String name = rows.getString("INDEX_NAME");
+                int type = rows.getInt("TYPE");
+                if (name == null || type == DatabaseMetaData.tableIndexStatistic) continue;
                 String column = rows.getString("COLUMN_NAME");
-                if (name == null || column == null) continue;
-                var names = indexColumns.computeIfAbsent(name, k -> new ArrayList<>());
-                names.add(column);
-                indexes.put(name, Map.of("name", name, "unique", !rows.getBoolean("NON_UNIQUE"), "columns", names));
+                var names = indexColumns.computeIfAbsent(name, k -> new TreeMap<>());
+                if (column == null || names.put(rows.getInt("ORDINAL_POSITION"), column) != null)
+                    incomplete.add(name);
+                var index = indexes.computeIfAbsent(name, k -> new HashMap<>());
+                index.put("name", name);
+                index.put("unique", !rows.getBoolean("NON_UNIQUE"));
+                index.put("indexType", switch (type) {
+                    case DatabaseMetaData.tableIndexClustered -> "CLUSTERED";
+                    case DatabaseMetaData.tableIndexHashed -> "HASH";
+                    default -> "OTHER";
+                });
+                index.put("columns", names.values());
+                if (rows.getString("FILTER_CONDITION") != null) incomplete.add(name);
             }
         } catch (SQLFeatureNotSupportedException ignored) {}
         try (var rows = meta.getImportedKeys(db.getCatalog(), scope, table)) {
             while (rows.next()) {
+                if (!matches(rows, "FK", schema, table)) continue;
                 var key = new HashMap<String,Object>();
                 key.put("name", Objects.toString(rows.getString("FK_NAME"), ""));
+                key.put("sequence", rows.getInt("KEY_SEQ"));
                 key.put("column", rows.getString("FKCOLUMN_NAME"));
                 key.put("referencedSchema", rows.getString("PKTABLE_SCHEM"));
                 key.put("referencedTable", rows.getString("PKTABLE_NAME"));
                 key.put("referencedColumn", rows.getString("PKCOLUMN_NAME"));
+                key.put("onUpdate", rule(rows.getInt("UPDATE_RULE")));
+                key.put("onDelete", rule(rows.getInt("DELETE_RULE")));
                 foreignKeys.add(key);
             }
         } catch (SQLFeatureNotSupportedException ignored) {}
         result.put("indexes", indexes.values());
+        result.put("incompleteIndexes", incomplete);
         result.put("foreignKeys", foreignKeys);
         result.put("specialTypeSummaries", List.of());
+        return result;
+    }
+
+    Object definition(String schema, String table, String mode) throws SQLException {
+        if ("mysql".equals(mode)) {
+            String target = (schema.isEmpty() ? "" : quote(schema)+".") + quote(table);
+            try (var st = db.createStatement(); var rows = st.executeQuery("SHOW CREATE TABLE "+target)) {
+                if (rows.next()) return Map.of("native", rows.getString(2));
+            }
+        }
+        boolean found = false;
+        // Do not synthesize CREATE TABLE for views or missing objects.
+        try (var rows = meta.getTables(db.getCatalog(), pattern(schema), pattern(table), null)) {
+            while (rows.next()) {
+                if (!matches(rows, "", schema, table)) continue;
+                String kind = rows.getString("TABLE_TYPE").toUpperCase(Locale.ROOT);
+                if (!kind.equals("TABLE") && !kind.equals("BASE TABLE")) return Map.of("kind", kind);
+                found = true;
+                break;
+            }
+        }
+        if (!found) return Map.of();
+        var result = metadata(schema, table);
+        result.put("quote", meta.getIdentifierQuoteString().trim());
         return result;
     }
 
@@ -397,21 +482,6 @@ class DbPawJdbc {
         return found;
     }
 
-    void appendKeys(String schema, String table, Map<String,String> order) throws SQLException {
-        var keys = new TreeMap<Integer,String>();
-        try (var rs = meta.getPrimaryKeys(db.getCatalog(), schema.isEmpty() ? null : schema, table)) {
-            while (rs.next()) {
-                if (table.equals(rs.getString("TABLE_NAME"))
-                        && schema.equals(Objects.toString(rs.getString("TABLE_SCHEM"), ""))) {
-                    keys.put(rs.getInt("KEY_SEQ"), rs.getString("COLUMN_NAME"));
-                }
-            }
-        } catch (SQLFeatureNotSupportedException unsupported) {
-            return;
-        }
-        for (String key : keys.values()) order.putIfAbsent(key, " ASC");
-    }
-
     PreparedStatement preparePage(String sql, List<String> values, List<Integer> types) throws SQLException {
         var statement = db.prepareStatement(sql);
         try {
@@ -470,7 +540,9 @@ class DbPawJdbc {
                 default -> throw new IllegalArgumentException();
             }
         }
-        if (!clause.isEmpty()) appendKeys(a[1], a[2], order);
+        if (!clause.isEmpty()) {
+            for (String key : primaryKeys(a[1], a[2])) order.putIfAbsent(key, " ASC");
+        }
         if ((requiresOrder && order.isEmpty())
                 || (minimumVersion > 0 && meta.getDatabaseMajorVersion() < minimumVersion))
             clause = "";

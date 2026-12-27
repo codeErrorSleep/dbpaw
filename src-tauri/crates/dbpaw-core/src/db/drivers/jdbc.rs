@@ -1,5 +1,6 @@
 mod cache;
 mod cancellation;
+mod ddl;
 mod dialect;
 #[cfg(test)]
 mod docker_tests;
@@ -289,10 +290,14 @@ impl DatabaseDriver for JdbcDriver {
     ) -> DriverResult<TableMetadata> {
         self.call(&["metadata", &schema, &table]).await
     }
-    async fn get_table_ddl(&self, _schema: String, _table: String) -> DriverResult<String> {
-        Err(AppError::unsupported(
-            "Generic JDBC cannot reconstruct vendor DDL",
-        ))
+    async fn get_table_ddl(&self, schema: String, table: String) -> DriverResult<String> {
+        let mode = if self.dialect == crate::sql::dialect::SqlDialect::MySql {
+            "mysql"
+        } else {
+            "metadata"
+        };
+        let definition: ddl::Definition = self.call(&["definition", &schema, &table, mode]).await?;
+        definition.render(&schema, &table, self.dialect)
     }
     async fn get_table_data(
         &self,
@@ -569,6 +574,70 @@ mod tests {
             .unwrap();
         assert!(beyond.data.is_empty());
         assert_eq!(beyond.total, Some(4));
+        db.close().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires Java 17+ and H2_JAR"]
+    async fn jdbc_h2_metadata_ddl() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = std::fs::canonicalize(std::env::var("H2_JAR").unwrap()).unwrap();
+        let profile =
+            serde_json::json!({"url":"jdbc:h2:mem:ddl","class":"org.h2.Driver","jars":[jar]});
+        std::fs::write(dir.path().join("ddl.json"), profile.to_string()).unwrap();
+        let db = JdbcDriver::open(&form("ddl"), dir.path()).await.unwrap();
+        for sql in [
+            "CREATE TABLE parent(a INT, b INT, PRIMARY KEY(b,a))",
+            "CREATE TABLE c_one(x INT, y INT, price DECIMAL(10,2) DEFAULT 0, CONSTRAINT fk_pair FOREIGN KEY (y,x) REFERENCES parent(b,a) ON DELETE CASCADE ON UPDATE SET NULL)",
+            "CREATE UNIQUE INDEX idx_pair ON c_one(price,x)",
+            "COMMENT ON COLUMN c_one.price IS 'O''Reilly; 中文'",
+            "CREATE TABLE cxone(other INT)",
+            "CREATE SCHEMA other",
+            "CREATE TABLE other.c_one(other INT PRIMARY KEY)",
+            "CREATE VIEW v AS SELECT * FROM c_one",
+        ] {
+            db.execute_query(sql.into()).await.unwrap();
+        }
+        let metadata = db
+            .get_table_metadata("PUBLIC".into(), "C_ONE".into())
+            .await
+            .unwrap();
+        assert_eq!(metadata.columns.len(), 3);
+        assert_eq!(
+            metadata.columns[2].comment.as_deref(),
+            Some("O'Reilly; 中文")
+        );
+        assert_eq!(metadata.foreign_keys.len(), 2);
+        assert_eq!(
+            metadata.foreign_keys[0].on_update.as_deref(),
+            Some("SET NULL")
+        );
+        let ddl = db
+            .get_table_ddl("PUBLIC".into(), "C_ONE".into())
+            .await
+            .unwrap();
+        for fragment in [
+            r#""PRICE" DECIMAL(10,2) DEFAULT 0"#,
+            r#"CONSTRAINT "FK_PAIR" FOREIGN KEY ("Y", "X") REFERENCES "PUBLIC"."PARENT" ("B", "A") ON DELETE CASCADE ON UPDATE SET NULL"#,
+            r#"CREATE UNIQUE INDEX "IDX_PAIR" ON "PUBLIC"."C_ONE" ("PRICE", "X")"#,
+            r#"COMMENT ON COLUMN "PUBLIC"."C_ONE"."PRICE" IS 'O''Reilly; 中文'"#,
+        ] {
+            assert!(ddl.contains(fragment), "{ddl}");
+        }
+        let parent = db
+            .get_table_ddl("PUBLIC".into(), "PARENT".into())
+            .await
+            .unwrap();
+        assert!(parent.contains(r#"PRIMARY KEY ("B", "A")"#));
+        assert!(!parent.contains("CREATE UNIQUE INDEX"));
+        assert!(matches!(
+            db.get_table_ddl("PUBLIC".into(), "V".into()).await,
+            Err(AppError::Unsupported { .. })
+        ));
+        assert!(db
+            .get_table_ddl("PUBLIC".into(), "MISSING".into())
+            .await
+            .is_err());
         db.close().await;
     }
 
