@@ -17,6 +17,7 @@
     "lint:rust": "bun run rust:check",
     "lint": "bun run lint:web && bun run lint:arch",
     "rust:check": "cargo check --manifest-path src-tauri/Cargo.toml",
+    "rust:disk": "bash scripts/rust-disk.sh",
     "test:unit": "bash ./scripts/test-unit.sh",
     "test:sql-editor:coverage": "bash ./scripts/check-sql-editor-coverage.sh",
     "test:service": "bash ./scripts/test-service.sh",

@@ -85,3 +85,8 @@ odbc-api = "5"
 
 [dev-dependencies]
 testcontainers = "0.15.0"
+
+# Avoid copying DuckDB C++ debug symbols into objects, archives and Rust libraries.
+# The test profile inherits dev. Keep application symbols and release builds unchanged.
+[profile.dev.package.libduckdb-sys]
+debug = 0
