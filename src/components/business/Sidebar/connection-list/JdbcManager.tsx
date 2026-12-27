@@ -1,3 +1,9 @@
+import { jdbcPresetLabel } from "@/lib/connection-form/jdbc";
+import { JdbcProperties, JdbcMirror } from "./JdbcOptions";
+import {
+  central,
+  parseJdbcProperties,
+} from "@/lib/connection-form/jdbc-properties";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Coffee, Download, Settings2 } from "lucide-react";
@@ -35,6 +41,9 @@ function draftFor(entry?: JdbcEntry, id = "") {
       jdbcPresets[jdbcPresets.length - 1])
     : jdbcPresets[0];
   return {
+    propertyText: Object.entries(entry?.profile.properties ?? {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join("\n"),
     editing: entry?.id ?? "",
     id: entry?.id ?? id,
     preset: preset.name,
@@ -65,6 +74,7 @@ export function JdbcManager({
   const [confirm, setConfirm] = useState(false);
   const [reload, setReload] = useState(0);
   const { id, profile, editing, coordinate } = draft;
+  const extra = parseJdbcProperties(draft.propertyText);
   const profiles = inventory?.profiles ?? [];
   const cached = inventory?.cache.find(
     (entry) => entry.coordinate === coordinate.trim(),
@@ -128,11 +138,17 @@ export function JdbcManager({
     addJars([await api.download(coordinate.trim(), setProgress)]);
   const save = () =>
     run(coordinate.trim() ? "downloading" : "saving", async () => {
+      if (!extra) return;
       const jars = coordinate.trim() ? await download() : profile.jars;
       setBusy("saving");
       await api.save(
         id,
-        { class: profile.class.trim(), url: profile.url.trim(), jars },
+        {
+          ...extra,
+          class: profile.class.trim(),
+          url: profile.url.trim(),
+          jars,
+        },
         !!editing,
       );
       onChange(id);
@@ -277,6 +293,7 @@ export function JdbcManager({
                       )!;
                       setDraft({
                         ...draft,
+                        propertyText: "",
                         preset: p.name,
                         coordinate: p.coordinate,
                         profile: { class: p.driver, url: p.url, jars: [] },
@@ -286,7 +303,7 @@ export function JdbcManager({
                   >
                     {jdbcPresets.map((p) => (
                       <option key={p.name} value={p.name}>
-                        {p.name === "custom" ? text("custom") : p.name}
+                        {jdbcPresetLabel(p.name, t)}
                       </option>
                     ))}
                   </select>
@@ -326,6 +343,23 @@ export function JdbcManager({
                 </span>
               </div>
               <div className="grid min-w-0 gap-2 border-t pt-3">
+                <JdbcProperties
+                  value={draft.propertyText}
+                  onChange={(propertyText) =>
+                    setDraft((prev) => ({ ...prev, propertyText }))
+                  }
+                />
+                <JdbcMirror
+                  key={inventory.mirror}
+                  current={inventory.mirror}
+                  disabled={!!busy}
+                  apply={(url) =>
+                    run("savingMirror", async () => {
+                      await api.setMirror(url);
+                      setInventory(await api.inventory());
+                    })
+                  }
+                />
                 <JdbcCachePicker
                   cache={inventory.cache}
                   selected={cached?.coordinate ?? ""}
@@ -333,7 +367,13 @@ export function JdbcManager({
                     setDraft((prev) => ({ ...prev, coordinate }))
                   }
                 />
-                <Label htmlFor="jdbc-coordinate">{text("coordinate")}</Label>
+                <Label htmlFor="jdbc-coordinate">
+                  {text(
+                    inventory.mirror === central
+                      ? "coordinate"
+                      : "mirrorCoordinate",
+                  )}
+                </Label>
                 <div className="flex flex-wrap gap-2">
                   <Input
                     className="min-w-40 flex-1 font-mono"
@@ -447,6 +487,7 @@ export function JdbcManager({
                     disabled={
                       !inventory.java ||
                       !validId ||
+                      !extra ||
                       !profile.class.trim() ||
                       !profile.url.startsWith("jdbc:") ||
                       (!profile.jars.length && !coordinate.trim())

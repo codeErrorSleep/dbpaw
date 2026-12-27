@@ -11,6 +11,7 @@ export const jdbcApi = {
     save: (id: string, profile: JdbcProfile, replace: boolean) =>
       invoke(COMMANDS.JDBC_SAVE_PROFILE, { id, profile, replace }),
     remove: (id: string) => invoke(COMMANDS.JDBC_REMOVE_PROFILE, { id }),
+    setMirror: (url: string) => invoke(COMMANDS.JDBC_SET_MIRROR, { url }),
     download: (coordinate: string, listener?: Listener) =>
       invoke(COMMANDS.JDBC_DOWNLOAD, {
         coordinate,

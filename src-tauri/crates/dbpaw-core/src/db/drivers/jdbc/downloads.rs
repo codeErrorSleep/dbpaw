@@ -1,5 +1,6 @@
 use super::manager::{io_error, managed_java, version};
-use super::transport::{client, get, Phase, Progress, Report, CENTRAL};
+use super::repository::Repository;
+use super::transport::{client, get, Phase, Progress, Report};
 use crate::error::AppError;
 use sha2::{Digest, Sha256};
 use std::{fs, io::Cursor, path::Path};
@@ -27,10 +28,19 @@ pub(super) fn maven_path(coordinate: &str) -> Result<String, AppError> {
     ))
 }
 
-// Only reuse complete artifacts checked against Maven Central during download.
+// Only reuse complete artifacts checked against the selected repository during download.
 // A missing receipt (including older installations) triggers a fresh verification.
+#[cfg(test)]
 pub(super) fn cached(root: &Path, coordinate: &str) -> Result<Option<String>, AppError> {
-    let name = format!("maven/{}", maven_path(coordinate)?);
+    cached_in(root, coordinate, &Repository::load(root)?)
+}
+
+pub(super) fn cached_in(
+    root: &Path,
+    coordinate: &str,
+    repo: &Repository,
+) -> Result<Option<String>, AppError> {
+    let name = format!("{}/{}", repo.directory, maven_path(coordinate)?);
     let file = root.join(&name);
     let receipt = file.with_extension("jar.sha1");
     if !receipt.is_file()
@@ -47,7 +57,7 @@ pub(super) fn cached(root: &Path, coordinate: &str) -> Result<Option<String>, Ap
         .then_some(name))
 }
 
-fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
+pub(super) fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
     let parent = path.parent().unwrap();
     fs::create_dir_all(parent).map_err(io_error)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
@@ -61,11 +71,12 @@ pub(super) async fn maven(
     coordinate: &str,
     report: Report<'_>,
 ) -> Result<String, AppError> {
-    if let Some(name) = cached(root, coordinate)? {
+    let repo = Repository::load(root)?;
+    if let Some(name) = cached_in(root, coordinate, &repo)? {
         return Ok(name);
     }
     let path = maven_path(coordinate)?;
-    let url = format!("{CENTRAL}{path}");
+    let url = format!("{}{path}", repo.base);
     let client = client()?;
     // Maven Central publishes SHA-1 sidecars even for artifacts without SHA-256.
     // HTTPS authenticates the repository. The sidecar detects incomplete files.
@@ -83,7 +94,7 @@ pub(super) async fn maven(
     if expected.len() != 40 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(AppError::validation("Invalid Maven checksum"));
     }
-    let name = format!("maven/{path}");
+    let name = format!("{}/{path}", repo.directory);
     let target = root.join(&name);
     if target.is_file() && target.metadata().map_err(io_error)?.len() <= 128 * 1024 * 1024 {
         let cached = fs::read(&target).map_err(io_error)?;
@@ -274,6 +285,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result, name);
+    }
+
+    #[tokio::test]
+    #[ignore = "Downloads H2 from a separate HTTPS Maven repository"]
+    async fn custom_mirror_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let coord = "com.h2database:h2:2.3.232";
+        Repository::save(root, "https://repo1.maven.org/maven2").unwrap();
+        let jar = maven(root, coord, &|_| {}).await.unwrap();
+        assert!(jar.starts_with("mirrors/"));
+        assert_eq!(cached(root, coord).unwrap(), Some(jar.clone()));
+        Repository::save(root, "").unwrap();
+        assert_eq!(cached(root, coord).unwrap(), None);
+        assert!(root.join(jar).is_file());
     }
 
     #[tokio::test]

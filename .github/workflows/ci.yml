@@ -139,10 +139,12 @@ jobs:
           echo "8dae62d22db8982c3dcb3826edb9c727c5d302063a67eef7d63d82de401f07d3  $H2_JAR" | sha256sum --check
           IT_DB=jdbc-h2 bash scripts/test-integration.sh
 
-      - name: Exercise managed JRE and four Docker databases
+      - name: Check JDBC presets, mirror, managed JRE and four Docker databases
         if: github.event_name == 'workflow_dispatch' && inputs.jdbc == 'full'
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml --locked --workspace --lib managed_runtime_and_maven_roundtrip -- --ignored --test-threads=1
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --workspace --lib vendor_preset_urls -- --ignored --test-threads=1
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --workspace --lib custom_mirror_roundtrip -- --ignored --test-threads=1
           IT_DB=jdbc bash scripts/test-integration.sh
 
       - name: Report Rust disk use

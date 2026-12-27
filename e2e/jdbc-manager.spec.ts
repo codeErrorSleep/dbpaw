@@ -23,6 +23,10 @@ test("manage a JDBC driver from the connection form", async ({ page }) => {
   await expect(dialog.getByLabel("Maven Central coordinate")).toHaveValue(
     /^org.postgresql:postgresql:/,
   );
+  await dialog.getByText("Advanced JDBC properties").click();
+  await dialog
+    .getByLabel("Driver properties")
+    .fill("ApplicationName=reporting\nsslmode=require");
   const save = dialog.getByRole("button", { name: "Download and use" });
   await dialog.getByPlaceholder("h2_dev").fill("../escape");
   await expect(save).toBeDisabled();
@@ -34,6 +38,10 @@ test("manage a JDBC driver from the connection form", async ({ page }) => {
   await expect(page.locator("#jdbc-profile")).toHaveValue("pg_dev");
   await manage.click();
   await expect(dialog.getByLabel("Saved profiles")).toHaveValue("pg_dev");
+  await dialog.getByText(/Advanced JDBC properties/).click();
+  await expect(dialog.getByLabel("Driver properties")).toHaveValue(
+    "ApplicationName=reporting\nsslmode=require",
+  );
   await dialog
     .getByLabel("JDBC URL")
     .fill("jdbc:postgresql://localhost:5432/changed");
@@ -120,4 +128,52 @@ test("create from JDBC presets, install once and reuse the cached driver", async
   await expect(dialog.getByText(/com.h2database/)).toBeVisible();
   await expect(dialog.getByText(/Temurin JRE 21/)).toHaveCount(0);
   errors.assertClean("JDBC presets");
+});
+
+test("vendor presets use local options and isolate mirror caches", async ({
+  page,
+}) => {
+  const errors = collectRuntimeErrors(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "New Connection" }).click();
+  const dialog = page.getByRole("dialog");
+  for (const [name, url] of [
+    ["Dameng", "jdbc:dm://localhost:5236"],
+    ["KingbaseES", "jdbc:kingbase8://localhost:54321/test"],
+    ["OceanBase", "jdbc:oceanbase://localhost:2881/test"],
+    ["openGauss", "jdbc:opengauss://localhost:5432/postgres"],
+  ]) {
+    await dialog.getByRole("button", { name: name + " · JDBC" }).click();
+    await expect(dialog.locator("output")).toHaveText(url);
+    if (name !== "openGauss")
+      await dialog.getByRole("button", { name: "Back to types" }).click();
+  }
+  await dialog.locator("#name").fill("Gauss test");
+  await dialog.getByText("Advanced JDBC properties").click();
+  const field = dialog.getByLabel("Driver properties");
+  await field.fill("password=bad");
+  await expect(dialog.getByRole("alert")).toContainText("non-sensitive");
+  await dialog.getByText(/Maven repository · Maven Central/).click();
+  const mirror = dialog.getByLabel("HTTPS repository URL");
+  await mirror.fill("http://example.com/");
+  const apply = dialog.getByRole("button", { name: "Apply repository" });
+  await expect(apply).toBeDisabled();
+  await mirror.fill("https://example.com/repository/public");
+  await apply.click();
+  await expect(
+    dialog.getByText(/Maven repository · https:\/\/example.com/),
+  ).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Install missing components" })
+    .click();
+  await expect(dialog.getByText("Java and driver ready")).toBeVisible();
+  const probe = dialog.getByRole("button", { name: "Test", exact: true });
+  await expect(probe).toBeDisabled();
+  await field.fill("ApplicationName=Analysis\nsslmode=require");
+  await expect(probe).toBeEnabled();
+  await dialog.getByText(/Maven repository · https:\/\/example.com/).click();
+  await dialog.getByRole("button", { name: "Restore Maven Central" }).click();
+  await expect(dialog.getByText(/org.opengauss:opengauss-jdbc/)).toBeVisible();
+  await expect(probe).toBeDisabled();
+  errors.assertClean("vendor presets");
 });

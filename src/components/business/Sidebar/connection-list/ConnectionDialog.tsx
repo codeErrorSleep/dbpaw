@@ -1,3 +1,4 @@
+import { jdbcPresetLabel } from "@/lib/connection-form/jdbc";
 import type { Dispatch, FormEvent, ReactNode, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -133,7 +134,7 @@ export function ConnectionDialog({
             ) : (
               <>
                 <ConnectionSummaryHeader
-                  driverConfig={form.jdbcSetup ? { ...driverConfig, label: form.jdbcSetup.preset.name + " · JDBC" } : driverConfig}
+                  driverConfig={form.jdbcSetup ? { ...driverConfig, label: jdbcPresetLabel(form.jdbcSetup.preset.name, t) + " · JDBC" } : driverConfig}
                   dialogMode={dialogMode}
                   onBackToType={onBackToType}
                   backLabel={t("connection.dialog.backToType")}

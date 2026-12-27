@@ -2,6 +2,7 @@ export interface JdbcProfile {
   class: string;
   url: string;
   jars: string[];
+  properties?: Record<string, string>;
 }
 export interface JdbcEntry {
   id: string;
@@ -9,6 +10,7 @@ export interface JdbcEntry {
   ready: boolean;
 }
 export interface JdbcInventory {
+  mirror: string;
   cache: { coordinate: string; bytes: number }[];
   cachedJar?: string | null;
   profiles: JdbcEntry[];

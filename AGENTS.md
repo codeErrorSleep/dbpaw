@@ -51,6 +51,10 @@ it never happens again.
 
 ## Frontend / TypeScript
 
+- Bind JDBC install approval to the displayed Maven repository. Clear the selected JAR before switching and refresh inventory only after the new setting is saved, so old cache checks cannot re-enable a stale driver.
+
+- Keep frontend helpers compatible with the configured TypeScript library target. Array.at is unavailable here even when the local Bun runtime supports it.
+
 - `src/services/api/core.ts` is the **only** file that imports `@tauri-apps/api/core`, including for progress channels. Never
   call `@tauri-apps/api/core` invoke directly from components or other services.
   Domain wrappers live in `src/services/api/{query,metadata,redis,...}.ts`.

@@ -56,3 +56,45 @@ test("reject embedded properties, credentials and invalid ports", () => {
   ])
     expect(jdbcUrl({ ...pg, database })).toBeNull();
 });
+
+test("four vendor endpoints and optional Dameng schema", () => {
+  for (const [name, url] of [
+    ["Dameng", "jdbc:dm://db.test:5236?schema=DEV"],
+    ["KingbaseES", "jdbc:kingbase8://db.test:54321/DEV"],
+    ["OceanBase", "jdbc:oceanbase://db.test:2881/DEV"],
+    ["openGauss", "jdbc:opengauss://db.test:5432/DEV"],
+  ]) {
+    expect(jdbcUrl({ ...setup(name), host: "db.test", database: "DEV" })).toBe(
+      url,
+    );
+  }
+  expect(jdbcUrl(setup("Dameng"))).toBe("jdbc:dm://localhost:5236");
+  expect(
+    jdbcUrl({ ...setup("Dameng"), database: "DEV&user=admin" }),
+  ).toBeNull();
+});
+
+test("properties are separate from the URL and preserve values", () => {
+  const form = { ...setup("openGauss"), jar: "og.jar" };
+  const profile = jdbcProfile({
+    ...form,
+    propertyText: "ApplicationName=分析=1\r\nsslmode=require\n",
+  });
+  expect(profile?.properties).toEqual({
+    ApplicationName: "分析=1",
+    sslmode: "require",
+  });
+  expect(profile?.url).toBe(form.preset.url);
+  for (const propertyText of [
+    "user=sa",
+    "Password=x",
+    "sslPassword=x",
+    "api_key=x",
+    "token=abc",
+    "foo=1\nFoo=2",
+    "invalid",
+    "a=" + "x".repeat(4097),
+  ]) {
+    expect(jdbcProfile({ ...form, propertyText })).toBeNull();
+  }
+});

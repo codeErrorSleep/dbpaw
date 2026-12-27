@@ -1,3 +1,7 @@
+import {
+  central,
+  normalizeMirror,
+} from "@/lib/connection-form/jdbc-properties";
 import { COMMANDS } from "../commands";
 import type {
   JdbcInventory,
@@ -5,8 +9,9 @@ import type {
   JdbcProgressSink,
 } from "../types/jdbc";
 
-const jars = new Map<string, string>();
+const repositories = new Map<string, Map<string, string>>();
 const data: JdbcInventory = {
+  mirror: central,
   profiles: [],
   cache: [],
   invalid: [],
@@ -33,11 +38,20 @@ export function handleJdbc(
     profile?: JdbcProfile;
     replace?: boolean;
     coordinate?: string;
+    url?: string;
     progress?: JdbcProgressSink;
   } = {},
 ) {
   const { id, profile, coordinate } = args;
+  const jars = repositories.get(data.mirror) ?? new Map<string, string>();
+  repositories.set(data.mirror, jars);
   switch (cmd) {
+    case COMMANDS.JDBC_SET_MIRROR: {
+      const url = normalizeMirror(args.url ?? "");
+      if (!url) return Promise.reject(new Error("Invalid mirror"));
+      data.mirror = url;
+      return Promise.resolve();
+    }
     case COMMANDS.JDBC_INVENTORY:
       return Promise.resolve({
         ...structuredClone(data),
@@ -55,7 +69,12 @@ export function handleJdbc(
       });
     case COMMANDS.JDBC_DOWNLOAD: {
       if (!coordinate) return Promise.reject(new Error("Missing coordinate"));
-      const jar = "maven/" + coordinate.split(":").join("-") + ".jar";
+      const jar =
+        (data.mirror === central
+          ? "maven/"
+          : "mirrors/" + encodeURIComponent(data.mirror) + "/") +
+        coordinate.split(":").join("-") +
+        ".jar";
       if (jars.has(coordinate)) return Promise.resolve(jars.get(coordinate));
       return transfer(args.progress).then(() => {
         jars.set(coordinate, jar);

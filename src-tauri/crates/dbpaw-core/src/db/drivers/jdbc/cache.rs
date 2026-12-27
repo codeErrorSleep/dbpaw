@@ -26,10 +26,9 @@ fn artifact(relative: &Path, bytes: u64) -> Option<Artifact> {
     (relative == Path::new(&expected)).then_some(Artifact { coordinate, bytes })
 }
 
-pub(super) fn list(root: &Path) -> Vec<Artifact> {
-    let base = root.join("maven");
+pub(super) fn list(base: &Path) -> Vec<Artifact> {
     let mut result = Vec::new();
-    let mut directories = vec![base.clone()];
+    let mut directories = vec![base.to_owned()];
     while let Some(dir) = directories.pop() {
         // Do not follow symlinks into user libraries or recurse into a loop.
         if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -45,7 +44,7 @@ pub(super) fn list(root: &Path) -> Vec<Artifact> {
                 directories.push(path);
             } else if info.is_file() {
                 if let Some(item) = path
-                    .strip_prefix(&base)
+                    .strip_prefix(base)
                     .ok()
                     .and_then(|p| artifact(p, info.len()))
                 {
@@ -81,7 +80,7 @@ mod tests {
         }
         #[cfg(unix)]
         std::os::unix::fs::symlink(&base, base.join("cycle")).unwrap();
-        let cache = list(root.path());
+        let cache = list(&base);
         assert_eq!(cache.len(), 2);
         assert_eq!(cache[0].coordinate, "com.acme:db.client:2.1");
         assert_eq!(cache[1].coordinate, "org.example:driver:1");

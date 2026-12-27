@@ -3,6 +3,10 @@ mod cache;
 mod docker_tests;
 mod downloads;
 pub mod manager;
+#[cfg(test)]
+mod preset_tests;
+mod properties;
+mod repository;
 mod transport;
 
 use super::{conn_failed_error, DatabaseDriver, DriverResult};
@@ -25,6 +29,8 @@ pub struct Profile {
     class: String,
     url: String,
     jars: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    properties: std::collections::BTreeMap<String, String>,
 }
 
 pub struct JdbcDriver {
@@ -58,6 +64,7 @@ impl JdbcDriver {
         {
             return Err(AppError::validation("Incomplete JDBC profile"));
         }
+        properties::validate(&profile.properties)?;
         let jars = manager::jar_paths(root, &profile)?;
         let temp = tempfile::tempdir().map_err(|e| AppError::internal(e.to_string()))?;
         std::fs::write(
@@ -84,18 +91,19 @@ impl JdbcDriver {
         let driver = Self {
             child: Mutex::new(Some(child)),
         };
-        let ready = timeout(
-            Duration::from_secs(30),
-            driver.call::<bool>(&[
-                &profile.class,
-                &profile.url,
-                form.username.as_deref().unwrap_or(""),
-                form.password.as_deref().unwrap_or(""),
-            ]),
-        )
-        .await
-        .map_err(|_| conn_failed_error(&"JDBC connection timed out"))?
-        .map_err(|e| conn_failed_error(&format!("JDBC connection failed: {}", e.message())))?;
+        let mut config = vec![
+            profile.class.as_str(),
+            profile.url.as_str(),
+            form.username.as_deref().unwrap_or(""),
+            form.password.as_deref().unwrap_or(""),
+        ];
+        for (key, value) in &profile.properties {
+            config.extend([key.as_str(), value.as_str()]);
+        }
+        let ready = timeout(Duration::from_secs(30), driver.call::<bool>(&config))
+            .await
+            .map_err(|_| conn_failed_error(&"JDBC connection timed out"))?
+            .map_err(|e| conn_failed_error(&format!("JDBC connection failed: {}", e.message())))?;
         if !ready {
             return Err(conn_failed_error(&"JDBC initialization failed"));
         }
@@ -341,14 +349,15 @@ mod tests {
     async fn jdbc_h2_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let jar = std::fs::canonicalize(std::env::var("H2_JAR").unwrap()).unwrap();
-        let profile =
-            serde_json::json!({"url":"jdbc:h2:mem:paw","class":"org.h2.Driver","jars":[jar]});
+        let profile = serde_json::json!({"url":"jdbc:h2:mem:paw","class":"org.h2.Driver","jars":[jar],"properties":{"DEFAULT_NULL_ORDERING":"HIGH"}});
         std::fs::write(dir.path().join("test.json"), profile.to_string()).unwrap();
         let mut config = form("test");
         config.username = Some("sa".into());
         config.password = Some("a\tb\n密".into());
         let db = JdbcDriver::open(&config, dir.path()).await.unwrap();
         db.test_connection().await.unwrap();
+        let ordering = db.execute_query("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME='DEFAULT_NULL_ORDERING'".into()).await.unwrap();
+        assert_eq!(ordering.data[0]["SETTING_VALUE"], "HIGH");
         assert!(!db.can_replay_after_disconnect());
         assert_eq!(db.list_databases().await.unwrap(), ["PAW"]);
         assert!(db

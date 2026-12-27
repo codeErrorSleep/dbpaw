@@ -1,4 +1,11 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { JdbcProperties, JdbcMirror } from "./JdbcOptions";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Download, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,11 +40,12 @@ export function JdbcSetupFields({
   const { t } = useTranslation();
   const { preset } = setup;
   const [status, setStatus] = useState<Status>("checking");
+  const [mirror, setMirror] = useState("");
   const [missing, setMissing] = useState<string[]>([]);
   const [progress, setProgress] = useState<JdbcProgress>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [approved, setApproved] = useState(false);
+  const approvedMirror = useRef<string | null>(null);
   const url = jdbcUrl(setup);
   const memory = preset.url.startsWith("jdbc:h2:mem:");
   const busy =
@@ -56,11 +64,12 @@ export function JdbcSetupFields({
       setError("");
       const inventory = await api.inventory(preset.coordinate);
       if (!active) return;
+      setMirror(inventory.mirror);
       const needs = [];
       if (!inventory.java) needs.push("Temurin JRE 21");
       if (!inventory.cachedJar) needs.push(preset.coordinate);
       setMissing(needs);
-      if (needs.length && (!attempt || !approved)) {
+      if (needs.length && approvedMirror.current !== inventory.mirror) {
         setStatus("missing");
         return;
       }
@@ -91,9 +100,30 @@ export function JdbcSetupFields({
     return () => {
       active = false;
     };
-  }, [attempt, approved, preset, setForm]);
+  }, [attempt, preset, setForm]);
 
-  function update(field: "host" | "port" | "database", value: string) {
+  async function changeMirror(url: string) {
+    setStatus("checking");
+    setError("");
+    approvedMirror.current = null;
+    setForm((current) =>
+      current.jdbcSetup?.preset === preset
+        ? { ...current, jdbcSetup: { ...current.jdbcSetup, jar: undefined } }
+        : current,
+    );
+    try {
+      await api.setMirror(url);
+      setAttempt((n) => n + 1);
+    } catch (e) {
+      setError(errorMessage(e));
+      setStatus("error");
+    }
+  }
+
+  function update(
+    field: "host" | "port" | "database" | "propertyText",
+    value: string,
+  ) {
     setForm((current) =>
       current.jdbcSetup
         ? { ...current, jdbcSetup: { ...current.jdbcSetup, [field]: value } }
@@ -129,9 +159,11 @@ export function JdbcSetupFields({
       )}
       <div className="grid gap-2">
         <Label htmlFor="jdbc-database">
-          {preset.name === "Oracle"
-            ? t("connection.dialog.jdbc.service")
-            : t("connection.dialog.fields.database")}
+          {preset.name === "Dameng"
+            ? t("connection.dialog.jdbc.schema")
+            : preset.name === "Oracle"
+              ? t("connection.dialog.jdbc.service")
+              : t("connection.dialog.fields.database")}
         </Label>
         <Input
           id="jdbc-database"
@@ -156,6 +188,18 @@ export function JdbcSetupFields({
           </p>
         )}
       </div>
+      <JdbcProperties
+        value={setup.propertyText ?? ""}
+        onChange={(value) => update("propertyText", value)}
+      />
+      {mirror && (
+        <JdbcMirror
+          key={mirror}
+          current={mirror}
+          disabled={busy}
+          apply={changeMirror}
+        />
+      )}
       <div
         className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm"
         aria-live="polite"
@@ -193,7 +237,7 @@ export function JdbcSetupFields({
               type="button"
               size="sm"
               onClick={() => {
-                if (status === "missing") setApproved(true);
+                if (status === "missing") approvedMirror.current = mirror;
                 setAttempt((n) => n + 1);
               }}
             >

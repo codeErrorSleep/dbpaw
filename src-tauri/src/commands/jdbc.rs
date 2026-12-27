@@ -69,6 +69,11 @@ fn reporter(channel: Channel<manager::Progress>) -> impl Fn(manager::Progress) {
 }
 
 #[tauri::command]
+pub fn jdbc_set_mirror(url: String) -> Result<(), AppError> {
+    manager::set_mirror(&url)
+}
+
+#[tauri::command]
 pub async fn jdbc_download(
     coordinate: String,
     progress: Channel<manager::Progress>,
