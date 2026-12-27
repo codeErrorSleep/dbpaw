@@ -143,13 +143,13 @@ describe("useRedisKeyScan", () => {
 
   test("handleSearch scans with current pattern", async () => {
     listDatabasesMock.mockResolvedValue([{ name: "db0" }, { name: "db1" }]);
-    scanKeysMock.mockResolvedValue(scanResponse([]));
+    scanKeysMock.mockResolvedValue(scanResponse([makeKey("initial")]));
 
     const { result } = renderHook(() =>
       useRedisKeyScan({ connectionId: 1, database: "0" }),
     );
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() => expect(result.current.keys).toEqual([makeKey("initial")]));
 
     scanKeysMock.mockResolvedValue(scanResponse([makeKey("k2")]));
 
@@ -159,7 +159,7 @@ describe("useRedisKeyScan", () => {
       result.current.handleSearch();
     });
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() => expect(result.current.keys).toEqual([makeKey("k2")]));
 
     expect(scanKeysMock).toHaveBeenCalledWith({
       id: 1,
@@ -168,7 +168,6 @@ describe("useRedisKeyScan", () => {
       pattern: "k*",
       limit: 200,
     });
-    expect(result.current.keys).toEqual([makeKey("k2")]);
   });
 
   test("handleLoadMore appends keys from next cursor", async () => {
@@ -180,9 +179,8 @@ describe("useRedisKeyScan", () => {
       useRedisKeyScan({ connectionId: 1, database: "0" }),
     );
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() => expect(result.current.cursor).toBe("42"));
 
-    expect(result.current.cursor).toBe("42");
     expect(result.current.isPartial).toBe(true);
     expect(result.current.keys).toEqual(page1);
 
@@ -193,20 +191,21 @@ describe("useRedisKeyScan", () => {
       result.current.handleLoadMore();
     });
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() => expect(result.current.keys).toEqual([makeKey("a"), makeKey("b")]));
 
-    expect(result.current.keys).toEqual([makeKey("a"), makeKey("b")]);
+    expect(result.current.cursor).toBe("0");
+    expect(result.current.isPartial).toBe(false);
   });
 
   test("setKeys allows external updates", async () => {
     listDatabasesMock.mockResolvedValue([{ name: "db0" }, { name: "db1" }]);
-    scanKeysMock.mockResolvedValue(scanResponse([]));
+    scanKeysMock.mockResolvedValue(scanResponse([makeKey("initial")]));
 
     const { result } = renderHook(() =>
       useRedisKeyScan({ connectionId: 1, database: "0" }),
     );
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() => expect(result.current.keys).toEqual([makeKey("initial")]));
 
     act(() => result.current.setKeys([makeKey("external")]));
 
