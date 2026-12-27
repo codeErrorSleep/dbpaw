@@ -1,3 +1,6 @@
+import type { DialogForm } from "@/lib/connection-form/jdbc";
+import { JdbcSetupFields } from "./JdbcSetupFields";
+import { JdbcManager } from "./JdbcManager";
 import type { Dispatch, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
@@ -13,7 +16,7 @@ import { MssqlFormSection } from "./MssqlFormSection";
 import { RedisFormSection } from "./RedisFormSection";
 
 interface ConnectionBasicFieldsProps {
-  form: ConnectionForm;
+  form: DialogForm;
   setForm: Dispatch<SetStateAction<ConnectionForm>>;
   dialogMode: "create" | "edit";
   database: string;
@@ -57,6 +60,15 @@ export function ConnectionBasicFields({
 
   return (
     <>
+      {form.jdbcSetup ? (
+        <JdbcSetupFields key={form.host} setup={form.jdbcSetup} setForm={setForm} />
+      ) : form.driver === "jdbc" && (
+        <JdbcManager
+          value={form.host ?? ""}
+          onChange={(host) => setForm((current) => ({ ...current, host }))}
+        />
+      )}
+
       {isRedis && <RedisFormSection form={form} setForm={setForm} />}
 
       {isElasticsearch && (

@@ -156,7 +156,7 @@ fn peek_next_significant_byte(bytes: &[u8], mut i: usize) -> Option<u8> {
     }
 }
 
-pub(crate) fn split_sql_statements(sql: &str) -> Vec<String> {
+pub fn split_sql_statements(sql: &str) -> Vec<String> {
     let bytes = sql.as_bytes();
     let mut statements = Vec::new();
     let mut i = 0;
@@ -257,7 +257,7 @@ pub(crate) fn split_sql_statements(sql: &str) -> Vec<String> {
     statements
 }
 
-pub(crate) fn first_sql_keyword(sql: &str) -> Option<String> {
+pub fn first_sql_keyword(sql: &str) -> Option<String> {
     let bytes = sql.as_bytes();
     let start = skip_ignorable_sql_prefix(bytes, 0);
     if start >= bytes.len() {

@@ -34,6 +34,7 @@
 ## ✅ 你可以用它做什么
 
 - 连接 PostgreSQL、MySQL、MariaDB（MySQL 兼容）、TiDB（MySQL 兼容）、SQLite、SQL Server、ClickHouse（预览版，当前只读）、DuckDB、StarRocks、Doris、Oracle、IBM Db2 与 Redis（单机 / 集群 / 哨兵）、Elasticsearch（实验性）、MongoDB（实验性）、Cassandra（实验性）
+- 通过[通用 JDBC（预览）](docs/jdbc.md)管理驱动、下载 Maven JAR、按需安装 JRE 21，浏览表结构和执行 SQL。
 - 编写与执行 SQL：语法高亮、自动补全、一键格式化
 - 在数据网格中浏览结果，支持过滤、排序与分页
 - 将表数据和查询结果导出为 **CSV、JSON 或 SQL**（仅 DDL / 仅 DML / DDL+DML），支持当前页、过滤行或全表三种导出范围

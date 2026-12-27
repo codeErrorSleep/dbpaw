@@ -32,6 +32,13 @@ export const validateConnectionFormInput = (
 ): ConnectionValidationIssue[] => {
   const issues: ConnectionValidationIssue[] = validateNetworkProxy(form);
 
+  if (form.driver === "jdbc") {
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(form.host ?? "")) {
+      issues.push({ key: "connection.dialog.inputValidation.jdbcProfile" });
+    }
+    return issues;
+  }
+
   if (isFileBasedDriver(form.driver)) {
     if (!form.filePath) {
       issues.push({

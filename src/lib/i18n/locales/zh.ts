@@ -1,3 +1,4 @@
+import { jdbc } from "./zh/jdbc";
 import { proxy } from "./zh/proxy";
 
 import type { Translations } from "./en";
@@ -324,11 +325,14 @@ export const zh: Translations = {
       noIndices: "暂无索引",
     },
     dialog: {
+      jdbc,
       proxy,
       editTitle: "编辑数据库连接",
       newTitle: "新建数据库连接",
       fields: {
         databaseType: "数据库类型",
+        jdbcProfile: "JDBC 配置名",
+        jdbcHint: "选择已有配置，或点击“管理驱动”下载并配置 JDBC 驱动。",
         connectionName: "连接名称",
         host: "主机",
         port: "端口",
@@ -458,6 +462,7 @@ export const zh: Translations = {
       },
       inputValidation: {
         filePathRequired: "请填写文件路径。",
+        jdbcProfile: "请输入 1 至 80 位 JDBC 配置名，仅支持英文字母、数字、下划线和短横线。",
         hostRequired: "请填写主机地址。",
         usernameRequired: "请填写用户名。",
         passwordRequired: "请填写密码。",

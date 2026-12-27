@@ -3,7 +3,7 @@ use crate::error::AppError;
 /// Build a `[CONN_FAILED]` error message with a context-aware hint derived from the
 /// underlying error text, so users are not misled by a generic credential warning
 /// when the actual problem is TLS incompatibility, a network issue, etc.
-pub(crate) fn conn_failed_error(e: &dyn std::fmt::Display) -> AppError {
+pub fn conn_failed_error(e: &dyn std::fmt::Display) -> AppError {
     let raw = e.to_string();
     let lower = raw.to_ascii_lowercase();
 
@@ -14,6 +14,8 @@ pub(crate) fn conn_failed_error(e: &dyn std::fmt::Display) -> AppError {
          https://www.oracle.com/database/technologies/instant-client/downloads.html \
          and add the directory containing libclntsh to your library path \
          (macOS: DYLD_LIBRARY_PATH; Linux: LD_LIBRARY_PATH)"
+    } else if lower.contains("certificate validation failed") {
+        "hint: verify the server hostname, certificate chain and trusted CA in the client trust store"
     } else if lower.contains("handshake")
         || lower.contains("fatal alert")
         || lower.contains("tls")
@@ -65,6 +67,16 @@ mod tests {
         assert!(msg.contains("Oracle Instant Client is not installed"));
         assert!(msg.contains("DYLD_LIBRARY_PATH"));
         assert!(!msg.contains("TLS/SSL handshake failed"));
+    }
+
+    #[test]
+    fn jdbc_certificate_hint_requires_certificate_evidence() {
+        let error =
+            conn_failed_error(&"JDBC: TLS certificate validation failed. SQLState 08S01 (0)");
+        assert!(error.to_string().contains("trusted CA"));
+        assert!(!conn_failed_error(&"JDBC: SQLState 08S01 (0)")
+            .to_string()
+            .contains("trusted CA"));
     }
 
     #[test]

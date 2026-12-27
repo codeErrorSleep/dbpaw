@@ -175,6 +175,10 @@ pub fn normalize_connection_form(mut form: ConnectionForm) -> Result<ConnectionF
         proxy.host = proxy.host.trim().to_string();
         proxy.username = proxy.username.trim().to_string();
     }
+    // Saved profiles use the local store's zero sentinel for absent ports.
+    if form.driver.eq_ignore_ascii_case("jdbc") {
+        form.port = None;
+    }
     validate_port_range("port", form.port)?;
     validate_port_range("ssh port", form.ssh_port)?;
 
@@ -206,6 +210,9 @@ pub fn normalize_connection_form(mut form: ConnectionForm) -> Result<ConnectionF
 
     crate::network::validate_proxy(&form)?;
 
+    if driver == "jdbc" {
+        crate::db::drivers::jdbc::profile_id(&form)?;
+    }
     if matches!(driver.as_str(), "sqlite" | "duckdb") {
         if form.file_path.is_none() {
             return Err(AppError::validation("file path cannot be empty"));
@@ -257,6 +264,25 @@ pub fn normalize_connection_form(mut form: ConnectionForm) -> Result<ConnectionF
 mod tests {
     use super::normalize_connection_form;
     use crate::models::ConnectionForm;
+
+    #[test]
+    fn mysql_ephemeral_flow_preserves_empty_password_through_normalization() {
+        let form = ConnectionForm {
+            driver: "mysql".to_string(),
+            host: Some(" localhost ".to_string()),
+            port: Some(3306),
+            username: Some(" root ".to_string()),
+            password: Some("   ".to_string()),
+            database: Some(" app ".to_string()),
+            ..Default::default()
+        };
+
+        let normalized = normalize_connection_form(form).unwrap();
+        let dsn = crate::db::drivers::mysql::connection::build_test_dsn(&normalized).unwrap();
+
+        assert_eq!(normalized.password, Some(String::new()));
+        assert_eq!(dsn, "mysql://root:@localhost:3306/app?ssl-mode=DISABLED");
+    }
 
     #[test]
     fn normalize_trims_fields_and_parses_mysql_host_port() {

@@ -1,3 +1,4 @@
+import { handleJdbc } from "./jdbc";
 import { handleQuery } from "./query";
 import { handleRedis } from "./redis";
 import { handleMetadata } from "./metadata";
@@ -15,6 +16,7 @@ import type { CommandMap, CommandArgs, CommandReturn } from "../commands";
 type Handler = (cmd: string, args: any) => Promise<any> | null;
 
 const handlers: Handler[] = [
+  handleJdbc,
   handleQuery as Handler,
   handleRedis as unknown as Handler,
   handleMetadata as Handler,

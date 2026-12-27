@@ -154,6 +154,12 @@ jobs:
       - name: Install frontend dependencies
         run: bun install
 
+      - name: Compile JDBC agent with Temurin
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

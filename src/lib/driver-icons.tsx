@@ -50,6 +50,7 @@ export const DRIVER_ICON_MAP: Record<Driver, () => ReactNode> = {
   clickhouse: () => renderSimpleIcon(siClickhouse),
   mssql: () => renderLocalIcon("/icons/db/mssql.svg"),
   oracle: () => renderLocalIcon("/icons/db/oracle.svg"),
+  jdbc: () => <Server size={16} aria-hidden="true" />,
   db2: () => renderLocalIcon("/icons/db/db2.svg"),
   redis: () => renderSimpleIcon(siRedis),
   elasticsearch: () => renderSimpleIcon(siElasticsearch),

@@ -1,0 +1,97 @@
+# 通用 JDBC 连接
+
+DbPaw 桌面端可以使用本机的 JDBC 驱动。原生驱动不需要 Java。JDBC 配置保存在用户主目录，新增配置无需重新编译应用。
+
+## 从预设新建连接
+
+1. 打开“新建连接”，在“JDBC 数据库预设”选择带有 JDBC 标记的数据库。下方原生数据库入口保持可用。
+2. 输入主机、端口和数据库名。Oracle 使用服务名，H2 预设使用内存库，只需数据库名。检查自动生成的 URL，在独立的账号、密码字段中输入凭据。
+3. 如果缺少 Java 17+ 或对应版本的驱动，点击“一键安装缺失组件”。DbPaw 只安装缺少的组件。驱动按 Maven 坐标匹配，并通过本地校验记录核对文件。旧缓存首次使用可能需要联网核验。
+4. 点击“测试”验证连接，或点击“连接”保存。测试结束后自动移除临时配置。每个新连接使用独立的配置名，后续可在编辑连接时打开驱动管理中心调整 URL。
+
+如需使用本地 JAR、自定义连接属性或其他驱动，请选择通用 JDBC 入口。
+
+## 通过驱动管理中心连接
+
+1. 在桌面端选择“新建连接 → JDBC → 管理驱动”。
+2. 查看 Java 运行时。已有 Java 17+ 可直接使用。缺少运行时时点击“安装 JRE 21”，DbPaw 从 Adoptium 获取与系统和架构匹配的 Temurin 21，校验 SHA-256 后安装到 `~/.dbpaw/jdbc/temurin-21`。不会改写系统 Java 或环境变量。查找顺序为 DbPaw 托管目录、`JAVA_HOME/bin/java`、PATH。
+3. 选择“新建配置”，填写配置名，例如 `h2_dev`。可选 H2、PostgreSQL、MySQL、MariaDB、Oracle、SQL Server、IBM Db2 或自定义。按目标数据库修改 JDBC URL。首次体验可直接保留 H2 的内存库地址。
+4. 点击“下载并使用”。DbPaw 从 Maven Central 下载指定版本的单个 JAR，核对仓库 SHA-1 校验值并缓存到 `~/.dbpaw/jdbc/maven`。回到连接表单后输入用户名和密码，测试并保存。使用 H2 时可填写用户名 `sa`，密码留空。
+5. 在同一个连接中逐条执行以下 SQL。刷新侧边栏，在 PUBLIC 下查看 DEMO 表。
+
+```sql
+CREATE TABLE demo (id BIGINT PRIMARY KEY, label VARCHAR(50));
+INSERT INTO demo VALUES (1, 'DbPaw');
+SELECT * FROM demo;
+```
+
+H2 内存库的数据只在该进程存活期间保留。测试连接会单独创建临时会话。关闭连接、空闲回收或退出应用都会释放对应会话。
+
+## 修改配置与离线使用
+
+- 可在“已有配置”中选择、修改和删除。保存修改会断开所有引用该配置的会话，请先完成事务。已有连接引用的配置不能删除。删除配置不会删除缓存。
+- Maven 坐标格式为 `group:artifact:version`。如需多个依赖，逐个输入并点击“下载 JAR”。不自动解析 POM 或传递依赖。更换版本前先从列表移除旧版。
+- 离线时可选择“添加本地 JAR”并使用已有 Java 17+。只加载自己信任的文件。驱动管理中心不会显示含常见明文密码参数的旧配置。
+- 旧版 JSON 配置继续可用。手动管理时可将下面的内容保存为 `~/.dbpaw/jdbc/h2.json`，并把对应的 JAR 放到同一目录。
+
+```json
+{
+  "class": "org.h2.Driver",
+  "url": "jdbc:h2:mem:dbpaw",
+  "jars": ["h2-2.3.232.jar"]
+}
+```
+
+## 换用其他数据库
+
+每个目标使用一个独立配置。例如 `~/.dbpaw/jdbc/pg_dev.json` 对应配置名 `pg_dev`。按实际文件名、地址、数据库和 TLS 要求修改示例。
+
+```json
+{
+  "class": "org.postgresql.Driver",
+  "url": "jdbc:postgresql://localhost:5432/example",
+  "jars": ["postgresql.jar"]
+}
+```
+
+- 配置名允许 1 到 80 个英文字母、数字、下划线或短横线。应用复用连接记录的 `host` 字段保存配置名。URL 中的数据库是固定的，切换目标请创建另一份配置。
+- `jars` 可列出多个本地 JAR。支持绝对路径和相对于配置目录的路径。Windows 示例为 `C:/drivers/vendor.jar`。
+- 只使用可信的驱动和配置。JAR 会以当前用户权限执行代码。独立进程不提供安全沙箱。账号密码填写在连接表单中，不要写入 URL。导出连接不会打包本机配置或 JAR。
+- JDBC 只支持直连。TLS 由本地 URL 与驱动配置。启用 DbPaw SSH、代理或统一 SSL 开关时，后端会拒绝连接。手动修改配置文件后请断开并重连。
+
+## 能力范围
+
+- 一个已连接的配置记录对应一个 Java 进程和一个 JDBC Connection。请求串行处理，同一连接的标签页共享会话。请勿在多个标签页并行管理事务。
+- 支持执行单条 SQL、读取第一个结果集或受影响行数、浏览当前 catalog 的表和视图、字段、主键、索引、外键。元数据覆盖取决于厂商驱动。
+- SQL 直接交给 JDBC 执行。结果超过 10,000 行会报错，请在查询中显式限制范围。响应上限为 64 MiB，Java 堆上限为 256 MiB。大字段可能更早耗尽内存。BIGINT、DECIMAL、时间等以文本传递，二进制以 Base64 传递。
+- 表格支持分页和单列排序，分页通过游标跳过前面的行，深分页成本较高。表格禁用直接编辑。过滤、多列排序和写入请使用 SQL 编辑器。未提供通用 DDL 还原或查询取消。
+- 连接启动超时 30 秒，单次代理请求超时 120 秒。进程中断或超时时，写入可能已生效。DbPaw 不会自动重放，请核实结果后再操作。驱动错误仅返回 SQLState 和厂商错误号，以免泄露连接信息。
+
+## 开发验证
+
+从源码构建 Rust 核心需要 JDK 17+ 的 `javac`，构建时会把代理编译为 Java 17 字节码并嵌入应用。安装包用户只需 JRE。在仓库根目录运行。H2 测试使用临时目录，无需改动用户配置。
+
+```sh
+cargo check --manifest-path src-tauri/Cargo.toml -p dbpaw-core
+cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib
+H2_JAR=/path/to/h2-2.3.232.jar cargo test --manifest-path src-tauri/Cargo.toml -p dbpaw-core --lib jdbc_h2_roundtrip -- --ignored --test-threads=1
+```
+
+
+以下测试会在临时目录联网下载 H2 与 Temurin 21，并用托管运行时执行查询。
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml -p dbpaw-core --lib managed_runtime_and_maven_roundtrip -- --ignored --test-threads=1
+```
+
+### 四库 Docker 回归
+
+```sh
+IT_DB=jdbc bun run test:integration
+```
+
+需要本机 Docker、JDK 17+ 和 Maven Central 网络访问。测试按顺序启动 MySQL 8.4、MariaDB 11、PostgreSQL 16 和 SQL Server 2022 Developer，最后一项在 ARM 主机上需要支持运行 linux/amd64 镜像。测试只使用临时容器，端口随机绑定到 127.0.0.1，不支持 IT_REUSE_LOCAL_DB=1。
+
+测试与驱动管理中心共用 `src/lib/jdbc-presets.json`。每个用例下载预设 JAR，在临时目录保存配置，再检查连接、增删改查、主外键、索引、分页排序、中文、NULL、大整数精度、SQL 出错后的会话和关闭行为。
+
+SQL Server 用例先确认默认配置拒绝容器的自签名证书，再仅对临时容器设置 `trustServerCertificate=true` 执行读写。遇到证书校验失败时，请检查主机名、证书链和 Java 信任库。单独的 SQLState 08S01 不能确定故障原因。

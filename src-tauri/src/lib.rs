@@ -311,6 +311,11 @@ pub fn run() {
             commands::mongodb::mongodb_insert_document,
             commands::mongodb::mongodb_update_document,
             commands::mongodb::mongodb_delete_document,
+            commands::jdbc::jdbc_inventory,
+            commands::jdbc::jdbc_save_profile,
+            commands::jdbc::jdbc_remove_profile,
+            commands::jdbc::jdbc_download,
+            commands::jdbc::jdbc_install_runtime,
             commands::system::list_system_fonts,
             commands::mcp::mcp_status,
             commands::mcp::mcp_start,
@@ -341,19 +346,19 @@ pub fn run() {
 
 pub mod ai;
 pub mod commands;
-pub mod connection_input;
+pub use dbpaw_core::connection_input;
 pub mod datasources;
 pub mod db;
-pub mod error;
+pub use dbpaw_core::error;
 pub mod events;
 pub mod import;
 pub mod log;
 pub mod mcp;
-pub mod models;
-pub mod network;
+pub use dbpaw_core::models;
+pub use dbpaw_core::network;
 pub mod services;
-pub mod sql;
-pub mod ssh;
+pub use dbpaw_core::sql;
+pub use dbpaw_core::ssh;
 pub mod state;
 pub mod utils;
 

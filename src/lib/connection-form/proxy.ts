@@ -12,6 +12,7 @@ export const DEFAULT_NETWORK_PROXY: NetworkProxy = {
 
 export const supportsNetworkProxy = (form: ConnectionForm) =>
   !isFileBasedDriver(form.driver) &&
+  form.driver !== "jdbc" &&
   form.driver !== "cassandra" &&
   (form.driver !== "redis" || getRedisConnectionMode(form) === "standalone");
 

@@ -6,6 +6,10 @@ it never happens again.
 
 ## Rust / Cargo
 
+- Check actual disk usage before estimating build-cache savings. Cargo package clean dry runs can list the same DuckDB paths twice. Deduplicate paths and account for hard links before reporting reclaimable space.
+
+- Compile the JDBC agent at build time with JDK 17+ and test it with the managed JRE. Launching a Java source file requires a compiler and fails on JRE-only installations.
+
 - After modifying any `.rs` file, always run `cargo check` before declaring
   done. TypeScript compilation alone does not catch Rust errors.
 - In a dirty worktree, do not run broad `cargo fmt` for a narrow Rust change.
@@ -17,7 +21,7 @@ it never happens again.
   unrelated Rust files are not rewritten.
 - Structured errors must cross the backend from the inside out. New or modified
   service/internal code should return `Result<T, AppError>` from
-  `src-tauri/src/error.rs`; Tauri commands return `Result<T, AppError>` directly
+  `src-tauri/crates/dbpaw-core/src/error.rs`; Tauri commands return `Result<T, AppError>` directly
   — `AppError` implements `Serialize` and is sent as a structured JSON object
   `{code, message, hint, category}` to the frontend. Do **not** use
   `.map_err(String::from)` at the command boundary. Database drivers are
@@ -25,19 +29,19 @@ it never happens again.
   `[VALIDATION_ERROR]`, `[UNSUPPORTED]`, or `[ERR-1001]`; when touching driver
   code, migrate toward `DbError` or `AppError` instead of parsing strings.
 - When adding a new database driver, do **three** things — not two, not four:
-  1. Add the module in `src-tauri/src/db/drivers/<name>.rs`
-  2. Add the `pub mod <name>;` declaration in `src-tauri/src/db/drivers/mod.rs`
+  1. Add the module in `src-tauri/crates/dbpaw-core/src/db/drivers/<name>.rs`
+  2. Add the `pub mod <name>;` declaration in `src-tauri/crates/dbpaw-core/src/db/drivers/mod.rs`
   3. Register it in the `connect()` match arms and imports in
-     `src-tauri/src/db/drivers/registry.rs`
+     `src-tauri/crates/dbpaw-core/src/db/drivers/registry.rs`
 - When a driver's type is MySQL-family (mariadb, tidb, starrocks, doris),
-  update `is_mysql_family_driver()` in `src-tauri/src/db/drivers/registry.rs`
+  update `is_mysql_family_driver()` in `src-tauri/crates/dbpaw-core/src/db/drivers/registry.rs`
   if the new driver belongs there.
 - Oracle tests require the Oracle Instant Client installed locally. The
   `scripts/test-integration.sh` script detects this via `DYLD_LIBRARY_PATH` and
   common paths. Integration tests for Oracle will be **skipped** if the client
   is missing — do not try to "fix" the test to run without it.
 - Error messages for connection failures **must** use `conn_failed_error()` in
-  `src-tauri/src/db/drivers/mod.rs`. This provides context-aware hints (TLS,
+  `src-tauri/crates/dbpaw-core/src/db/drivers/mod.rs`. This provides context-aware hints (TLS,
   auth, network). Raw error strings confuse users.
 - Integration tests are marked `#[ignore]` and require `IT_DB=<name>` env
   variable to run. They also need Docker. Do not remove `#[ignore]` to "make
@@ -90,13 +94,16 @@ it never happens again.
 
 ## Database Drivers
 
+- Keep dbpaw-core independent of Tauri. Run cargo tests for both workspace members so moving a module into the core does not silently drop its tests from CI.
+- Never replay a JDBC operation after losing the agent response. The database may already have committed the write. Discard that session and reconnect on the next request.
+
 - Decode nullable SQLite JSON columns with `try_get::<Option<String>, _>()` before parsing. Reading SQL NULL as `String` can yield an empty string and break existing connections with JSON EOF errors. Nullable ports also need `Option<i64>` decoding: SQL NULL read as an integer can become `Some(0)` and fail validation even when SSH is disabled.
 - Local SQLite migrations must verify the actual table, column, index, and
   trigger they require. Never infer that every migration ran from the presence
   of `connections` or from version records alone. Check multi-column migrations
   per column and keep repairs transactional so interrupted runs can recover.
 - Every driver implements the `DatabaseDriver` trait re-exported by
-  `src-tauri/src/db/drivers/mod.rs`.
+  `src-tauri/crates/dbpaw-core/src/db/drivers/mod.rs`.
   The trait has required methods (`connect`, `list_databases`, `list_tables`,
   `get_table_structure`, `get_table_metadata`, `get_table_ddl`,
   `get_table_data`, `get_table_data_chunk`, `execute_query`,
@@ -106,8 +113,8 @@ it never happens again.
 - Do not add driver-specific connection logic outside the driver module.
   SSH tunneling is handled transparently in the connection layer, not in
   individual drivers.
-- SQL statement splitting lives in `src-tauri/src/db/sql/splitter.rs`
-  (`split_sql_statements`, `first_sql_keyword`). `src-tauri/src/db/drivers/mod.rs`
+- SQL statement splitting lives in `src-tauri/crates/dbpaw-core/src/db/sql/splitter.rs`
+  (`split_sql_statements`, `first_sql_keyword`). `src-tauri/crates/dbpaw-core/src/db/drivers/mod.rs`
   only re-exports splitter helpers as a compatibility layer. Do not reimplement
   SQL parsing in individual drivers.
 - SQL safety analysis must inspect more than the first keyword:
@@ -121,6 +128,7 @@ it never happens again.
 ## Testing
 
 - Cross-driver connectivity probes should select a text constant. Integer query results may intentionally be returned as strings to preserve precision; do not mistake that representation for a proxy or connectivity failure.
+- SQL Server containers can generate self-signed certificates. For JDBC SQLState 08S01, verify the underlying TLS exception before diagnosing a certificate issue. Scope any trustServerCertificate=true override to the disposable test container and keep certificate validation enabled in the preset.
 
 - In Bun + happy-dom tests, initialize `window.SyntaxError` from the global
   constructor before using DOM selectors. Happy DOM's selector parser constructs

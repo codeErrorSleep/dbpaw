@@ -34,6 +34,7 @@ impl Default for PoolConfig {
 }
 
 pub struct PoolEntry {
+    fixed_catalog: bool,
     pub driver: Arc<dyn DatabaseDriver>,
     // Use std::sync::Mutex for interior mutability to update timestamp on read access
     pub last_used: Mutex<std::time::Instant>,
@@ -49,6 +50,15 @@ pub struct PoolManager {
     connect_locks: RwLock<HashMap<String, Arc<AsyncMutex<()>>>>,
     // Pool configuration
     config: PoolConfig,
+}
+
+fn resolve_key<'a>(pools: &HashMap<String, PoolEntry>, key: &'a str) -> &'a str {
+    if let Some((base, _)) = key.split_once(':') {
+        if pools.get(base).is_some_and(|entry| entry.fixed_catalog) {
+            return base;
+        }
+    }
+    key
 }
 
 impl PoolManager {
@@ -67,7 +77,7 @@ impl PoolManager {
     /// Get existing connection, update last_used time if it exists
     pub async fn get_connection(&self, id: &str) -> Option<Arc<dyn DatabaseDriver>> {
         let pools = self.pools.read().await;
-        if let Some(entry) = pools.get(id) {
+        if let Some(entry) = pools.get(resolve_key(&pools, id)) {
             match entry.last_used.lock() {
                 Ok(mut last) => *last = std::time::Instant::now(),
                 Err(e) => tracing::warn!(error = %e, "Failed to lock last_used timestamp"),
@@ -86,6 +96,12 @@ impl PoolManager {
         id: &str,
         form: &ConnectionForm,
     ) -> Result<Arc<dyn DatabaseDriver>, AppError> {
+        let fixed_catalog = drivers::uses_fixed_catalog(&form.driver);
+        let id = if fixed_catalog {
+            id.split_once(':').map_or(id, |(base, _)| base)
+        } else {
+            id
+        };
         // 1. Fast path check
         if let Some(driver) = self.get_connection(id).await {
             return Ok(driver);
@@ -142,6 +158,7 @@ impl PoolManager {
             pools.insert(
                 id.to_string(),
                 PoolEntry {
+                    fixed_catalog,
                     driver: driver.clone(),
                     last_used: Mutex::new(std::time::Instant::now()),
                     created_at: std::time::Instant::now(),
@@ -158,7 +175,8 @@ impl PoolManager {
     pub async fn remove(&self, id: &str) {
         let entry = {
             let mut pools = self.pools.write().await;
-            pools.remove(id)
+            let key = resolve_key(&pools, id);
+            pools.remove(key)
         };
 
         if let Some(entry) = entry {
@@ -329,6 +347,7 @@ impl PoolManager {
         pools.insert(
             id.to_string(),
             PoolEntry {
+                fixed_catalog: false,
                 driver,
                 last_used: Mutex::new(std::time::Instant::now()),
                 created_at: std::time::Instant::now(),
@@ -425,6 +444,19 @@ mod tests {
         ) -> DriverResult<crate::models::SchemaOverview> {
             Err(crate::error::AppError::unsupported("Unimplemented"))
         }
+    }
+
+    #[tokio::test]
+    async fn fixed_catalog_reuses_and_evicts_one_session() {
+        let pool = PoolManager::new(PoolConfig::default());
+        pool.insert_mock_connection("42", Arc::new(MockDriver)).await;
+        assert!(pool.get_connection("42:TEST").await.is_none());
+        pool.pools.write().await.get_mut("42").unwrap().fixed_catalog = true;
+        let base = pool.get_connection("42").await.unwrap();
+        let scoped = pool.get_connection("42:TEST").await.unwrap();
+        assert!(Arc::ptr_eq(&base, &scoped));
+        pool.remove("42:TEST").await;
+        assert_eq!(pool.count().await, 0);
     }
 
     #[tokio::test]

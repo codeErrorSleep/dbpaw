@@ -96,7 +96,7 @@ export function createSqlTreeConfig(
     leafNodeType: "table",
     leafNodeIcon: () => <Table className="w-4 h-4" />,
     databaseNodeIcon: () => <Database className="w-4 h-4" />,
-    databaseGroups: groups,
+    databaseGroups: driverId === "jdbc" ? groups.filter((group) => group.source === "tables") : groups,
     getDatabaseContextMenuItems: (ctx) =>
       getSqlDatabaseContextMenuItems(ctx, callbacks),
     getLeafContextMenuItems: (ctx) =>

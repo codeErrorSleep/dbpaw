@@ -1,3 +1,4 @@
+import { jdbc } from "./jdbc";
 import { proxy } from "./proxy";
 
 export const connection = {
@@ -37,11 +38,14 @@ export const connection = {
     noMaterializedViews: "No materialized views",
   },
   dialog: {
+    jdbc,
     proxy,
     editTitle: "Edit Database Connection",
     newTitle: "New Database Connection",
     fields: {
       databaseType: "Database Type",
+      jdbcProfile: "JDBC profile ID",
+      jdbcHint: "Choose a saved profile or use Manage drivers to set one up.",
       connectionName: "Connection Name",
       host: "Host",
       port: "Port",
@@ -175,6 +179,7 @@ export const connection = {
     },
     inputValidation: {
       filePathRequired: "File path is required.",
+      jdbcProfile: "Enter a JDBC profile ID (1–80 letters, digits, underscores or hyphens).",
       hostRequired: "Host is required.",
       usernameRequired: "Username is required.",
       passwordRequired: "Password is required.",
