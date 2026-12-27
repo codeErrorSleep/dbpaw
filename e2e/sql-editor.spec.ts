@@ -5,7 +5,7 @@ async function openNewQueryTab(
   page: import("@playwright/test").Page,
   connectionName = "PostgreSQL Dev",
 ) {
-  const connectionNode = page.getByText(connectionName).first();
+  const connectionNode = page.getByText(connectionName, { exact: true }).filter({ visible: true }).first();
   await connectionNode.click({ button: "right" });
   const contextMenu = page.locator(".fixed.z-50");
   await contextMenu.getByRole("button", { name: "New Query" }).click();
@@ -422,21 +422,7 @@ test("SQL editor: clear editor", async ({ page }) => {
   const editorContent = page.locator(".cm-content").first();
   await expect(editorContent).toHaveText(/SELECT/);
 
-  // Click Clear Editor button, then use keyboard shortcut as fallback
-  // The Clear button updates React state but CodeMirror's controlled-value
-  // integration may not immediately reflect the change
   await page.getByRole("button", { name: /Clear Editor/ }).click();
-  // Give React state time to propagate
-  await page.waitForTimeout(500);
-
-  // If button didn't clear, fall back to keyboard shortcut
-  const text = await editorContent.textContent();
-  if (text?.includes("SELECT")) {
-    await page.locator(".cm-content").first().click();
-    await page.keyboard.press("Meta+a");
-    await page.keyboard.press("Backspace");
-  }
-
   await expect(editorContent).not.toHaveText(/SELECT/, { timeout: 5_000 });
   runtimeErrors.assertClean("Clear editor");
 });

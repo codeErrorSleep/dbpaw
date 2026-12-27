@@ -133,6 +133,9 @@ it never happens again.
 
 ## Testing
 
+- Use visible, exact connection names in editor setup. Hidden saved-query labels can contain the same connection name in parentheses and intercept a partial text locator.
+- Box large Rust command futures before joining multiple queries and cancellation in a debug test. Keeping them inline can overflow the default test thread stack.
+
 - Cross-driver connectivity probes should select a text constant. Integer query results may intentionally be returned as strings to preserve precision; do not mistake that representation for a proxy or connectivity failure.
 - SQL Server containers can generate self-signed certificates. For JDBC SQLState 08S01, verify the underlying TLS exception before diagnosing a certificate issue. Scope any trustServerCertificate=true override to the disposable test container and keep certificate validation enabled in the preset.
 
