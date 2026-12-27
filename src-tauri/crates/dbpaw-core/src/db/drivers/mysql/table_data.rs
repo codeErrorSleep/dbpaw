@@ -1,5 +1,7 @@
+use super::quote_mysql_ident;
 use crate::error::AppError;
 use crate::models::TableDataResponse;
+use crate::sql::dialect::PageWindow;
 use rust_decimal::Decimal;
 use sqlx::{Column, Row};
 use std::collections::{HashMap, HashSet};
@@ -45,10 +47,6 @@ fn decode_mysql_optional_text_cell(
     )))
 }
 
-fn quote_mysql_ident(ident: &str) -> String {
-    format!("`{}`", ident.replace('`', "``"))
-}
-
 fn quote_mysql_json_key(key: &str) -> String {
     format!("'{}'", key.replace('\'', "''"))
 }
@@ -88,11 +86,7 @@ fn render_mysql_query_with_str_params(sql: &str, params: &[&str]) -> Result<Stri
 }
 
 fn mysql_qualified_table(schema: &str, table: &str) -> String {
-    if schema.is_empty() {
-        quote_mysql_ident(table)
-    } else {
-        format!("{}.{}", quote_mysql_ident(schema), quote_mysql_ident(table))
-    }
+    super::DIALECT.qualified_table((!schema.is_empty()).then_some(schema), table)
 }
 
 #[cfg(test)]
@@ -528,7 +522,7 @@ impl MysqlTableData {
         include_total: bool,
     ) -> Result<TableDataResponse, AppError> {
         let start = std::time::Instant::now();
-        let offset = (page - 1) * limit;
+        let window = PageWindow::new(page, limit)?;
         let qualified = mysql_qualified_table(&schema, &table);
 
         let filter = filter.map(|f| super::super::normalize_quotes(&f));
@@ -578,8 +572,8 @@ impl MysqlTableData {
             || !should_use_mysql_json_projection(&self.driver_name)
         {
             let query = format!(
-                "SELECT * FROM {}{}{} LIMIT {} OFFSET {}",
-                qualified, where_clause, order_clause, limit, offset
+                "SELECT * FROM {qualified}{where_clause}{order_clause} {}",
+                super::DIALECT.page_clause(window, !order_clause.is_empty())?
             );
             let rows = self.fetch_all_sql(&query).await?;
             decode_mysql_rows_without_projection(&rows, &high_precision_cols)
@@ -590,7 +584,7 @@ impl MysqlTableData {
             );
             self.fetch_rows_as_json(
                 &base_query,
-                &[limit, offset],
+                &[window.limit(), window.offset()],
                 &json_expr,
                 &high_precision_cols,
             )

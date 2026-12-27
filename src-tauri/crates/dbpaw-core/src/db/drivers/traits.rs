@@ -25,6 +25,11 @@ bitflags! {
 
 #[async_trait]
 pub trait DatabaseDriver: Send + Sync {
+    /// Known SQL grammar for generated statements. Generic makes no vendor guarantees.
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        crate::sql::dialect::SqlDialect::Generic
+    }
+
     fn can_replay_after_disconnect(&self) -> bool {
         true
     }

@@ -1,8 +1,9 @@
 use super::super::DriverResult;
-use super::ClickHouseDriver;
 use super::helpers::{quote_ident, required_i64_from_json_row, table_ref};
+use super::ClickHouseDriver;
 use crate::error::AppError;
 use crate::models::TableDataResponse;
+use crate::sql::dialect::PageWindow;
 use serde_json::Value;
 
 impl ClickHouseDriver {
@@ -27,7 +28,7 @@ impl ClickHouseDriver {
         };
         let safe_page = page.max(1);
         let safe_limit = limit.clamp(1, 10_000);
-        let offset = (safe_page - 1) * safe_limit;
+        let window = PageWindow::new(safe_page, safe_limit)?;
         let qualified = table_ref(&target_schema, &table);
 
         let filter = filter.map(|f| super::super::normalize_quotes(&f));
@@ -83,8 +84,8 @@ impl ClickHouseDriver {
         };
 
         let sql = format!(
-            "SELECT * FROM {}{}{} LIMIT {} OFFSET {} FORMAT JSON",
-            qualified, where_clause, order_clause, safe_limit, offset
+            "SELECT * FROM {qualified}{where_clause}{order_clause} {} FORMAT JSON",
+            super::DIALECT.page_clause(window, !order_clause.is_empty())?
         );
         let resp = self.execute_json(&sql, None).await?;
 

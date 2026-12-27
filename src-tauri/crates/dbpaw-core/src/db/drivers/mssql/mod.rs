@@ -28,8 +28,14 @@ impl MssqlDriver {
     }
 }
 
+const DIALECT: crate::sql::dialect::SqlDialect = crate::sql::dialect::SqlDialect::SqlServer;
+
 #[async_trait]
 impl DatabaseDriver for MssqlDriver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        DIALECT
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::ROUTINES
             | DriverCapabilities::SYNONYMS

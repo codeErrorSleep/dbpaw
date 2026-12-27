@@ -2,6 +2,7 @@ use super::metadata::{pg_qualified_table, pg_quote_ident};
 use super::query::normalize_postgres_row_json;
 use crate::error::AppError;
 use crate::models::TableDataResponse;
+use crate::sql::dialect::PageWindow;
 use sqlx::Row;
 use std::collections::HashSet;
 
@@ -93,7 +94,7 @@ impl PostgresTableData {
         include_total: bool,
     ) -> Result<TableDataResponse, AppError> {
         let start = std::time::Instant::now();
-        let offset = (page - 1) * limit;
+        let offset = PageWindow::new(page, limit)?.offset();
 
         let filter = filter.map(|f| super::super::normalize_quotes(&f));
         let order_by = order_by.map(|f| super::super::normalize_quotes(&f));

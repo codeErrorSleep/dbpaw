@@ -16,7 +16,7 @@ pub fn build_file_path(form: &ConnectionForm) -> DriverResult<String> {
 }
 
 pub fn quote_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('"', "\"\""))
+    super::DIALECT.quote_identifier(ident)
 }
 
 pub fn quote_literal(value: &str) -> String {
@@ -36,12 +36,8 @@ pub fn duckdb_schema_name(schema: &str) -> String {
 }
 
 pub fn duckdb_table_ref(schema: &str, table: &str) -> String {
-    let schema_name = duckdb_schema_name(schema);
-    if schema_name == "main" {
-        quote_ident(table)
-    } else {
-        format!("{}.{}", quote_ident(&schema_name), quote_ident(table))
-    }
+    let schema = duckdb_schema_name(schema);
+    super::DIALECT.qualified_table((schema != "main").then_some(schema.as_str()), table)
 }
 
 pub fn sql_contains_keyword(sql: &str, keyword: &str) -> bool {

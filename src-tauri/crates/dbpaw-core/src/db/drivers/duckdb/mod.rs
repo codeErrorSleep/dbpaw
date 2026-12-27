@@ -32,8 +32,14 @@ impl DuckdbDriver {
     }
 }
 
+const DIALECT: crate::sql::dialect::SqlDialect = crate::sql::dialect::SqlDialect::DuckDb;
+
 #[async_trait]
 impl DatabaseDriver for DuckdbDriver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        DIALECT
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::empty()
     }

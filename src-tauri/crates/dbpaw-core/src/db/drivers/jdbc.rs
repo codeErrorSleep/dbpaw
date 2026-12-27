@@ -1,5 +1,6 @@
 mod cache;
 mod cancellation;
+mod dialect;
 #[cfg(test)]
 mod docker_tests;
 mod downloads;
@@ -38,6 +39,7 @@ pub struct Profile {
 }
 
 pub struct JdbcDriver {
+    dialect: crate::sql::dialect::SqlDialect,
     child: Mutex<Option<Child>>,
     queries: cancellation::Queries,
     tunnel: Mutex<Option<crate::network::NetworkTunnel>>,
@@ -96,6 +98,7 @@ impl JdbcDriver {
                 conn_failed_error(&"Cannot launch Java. Install Java 17+ in the driver manager")
             })?;
         let driver = Self {
+            dialect: profile.sql_dialect(),
             child: Mutex::new(Some(child)),
             queries: Default::default(),
             tunnel: Mutex::new(tunnel),
@@ -221,6 +224,10 @@ impl JdbcDriver {
 
 #[async_trait]
 impl DatabaseDriver for JdbcDriver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        self.dialect
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::QUERY_WITH_ID
     }
@@ -304,6 +311,7 @@ impl DatabaseDriver for JdbcDriver {
                 "Invalid JDBC page or limit (1..10000)",
             ));
         }
+        crate::sql::dialect::PageWindow::new(page, limit)?;
         if [filter, order_by]
             .iter()
             .flatten()
@@ -505,6 +513,7 @@ mod tests {
         let ordering = db.execute_query("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME='DEFAULT_NULL_ORDERING'".into()).await.unwrap();
         assert_eq!(ordering.data[0]["SETTING_VALUE"], "HIGH");
         assert!(!db.can_replay_after_disconnect());
+        assert_eq!(db.sql_dialect(), crate::sql::dialect::SqlDialect::H2);
         assert_eq!(db.list_databases().await.unwrap(), ["PAW"]);
         assert!(db
             .list_schemas()

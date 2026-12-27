@@ -35,14 +35,11 @@ pub struct PgIndexInfo {
 }
 
 pub fn pg_quote_ident(ident: &str) -> String {
-    if ident.is_empty() {
-        return "\"\"".to_string();
-    }
-    format!("\"{}\"", ident.replace('"', "\"\""))
+    super::DIALECT.quote_identifier(ident)
 }
 
 pub fn pg_qualified_table(schema: &str, table: &str) -> String {
-    format!("{}.{}", pg_quote_ident(schema), pg_quote_ident(table))
+    super::DIALECT.qualified_table(Some(schema), table)
 }
 
 fn pg_quote_literal(s: &str) -> String {

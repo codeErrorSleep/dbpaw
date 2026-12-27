@@ -49,10 +49,6 @@ fn decode_mysql_optional_text_cell(
     )))
 }
 
-fn quote_mysql_ident(ident: &str) -> String {
-    format!("`{}`", ident.replace('`', "``"))
-}
-
 fn quote_mysql_string_literal(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
 }

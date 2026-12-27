@@ -1,3 +1,5 @@
+use super::dialect::SqlDialect;
+
 const DEFAULT_SELECT_LIMIT: i64 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -540,7 +542,7 @@ pub fn apply_default_limit(sql: &str, driver: Option<&str>) -> String {
 
 pub fn prepare_query(sql: &str, driver: Option<&str>) -> PreparedQuery {
     let normalized = normalize_for_guard(sql);
-    if normalized.is_empty() || driver == Some("jdbc") {
+    if normalized.is_empty() || driver.is_some_and(|d| d.eq_ignore_ascii_case("jdbc")) {
         return PreparedQuery {
             original_sql: sql.to_string(),
             executed_sql: sql.to_string(),
@@ -576,11 +578,8 @@ pub fn prepare_query(sql: &str, driver: Option<&str>) -> PreparedQuery {
         };
     }
 
-    if driver
-        .map(|d| d.eq_ignore_ascii_case("clickhouse"))
-        .unwrap_or(false)
-        && has_top_level_clickhouse_format_clause(normalized)
-    {
+    let dialect = SqlDialect::from_driver(driver.unwrap_or_default());
+    if dialect == SqlDialect::ClickHouse && has_top_level_clickhouse_format_clause(normalized) {
         return PreparedQuery {
             original_sql: sql.to_string(),
             executed_sql: sql.to_string(),
@@ -588,10 +587,7 @@ pub fn prepare_query(sql: &str, driver: Option<&str>) -> PreparedQuery {
         };
     }
 
-    let executed_sql = if driver
-        .map(|d| d.eq_ignore_ascii_case("mssql"))
-        .unwrap_or(false)
-    {
+    let executed_sql = if dialect == SqlDialect::SqlServer {
         if has_top_level_mssql_top(normalized) {
             sql.to_string()
         } else {

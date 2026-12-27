@@ -1,9 +1,10 @@
 use super::super::DriverResult;
 use crate::models::TableDataResponse;
+use crate::sql::dialect::PageWindow;
 
-use super::MssqlDriver;
 use super::metadata::{build_mssql_select_list, quote_ident, table_ref};
 use super::query::escape_literal;
+use super::MssqlDriver;
 
 impl MssqlDriver {
     pub(crate) async fn get_table_data_impl(
@@ -21,7 +22,7 @@ impl MssqlDriver {
         let start = std::time::Instant::now();
         let safe_page = if page < 1 { 1 } else { page };
         let safe_limit = if limit < 1 { 100 } else { limit };
-        let offset = (safe_page - 1) * safe_limit;
+        let offset = PageWindow::new(safe_page, safe_limit)?.offset();
         let qualified = table_ref(&schema, &table)?;
 
         let filter = filter.map(|f| super::super::normalize_quotes(&f));
@@ -95,7 +96,7 @@ impl MssqlDriver {
                 };
             format!(
                 "SELECT * FROM ( SELECT TOP ({}) {}, ROW_NUMBER() OVER (ORDER BY {}) AS __row_num FROM {}{} ) AS __paged WHERE __row_num > {} ORDER BY __row_num",
-                offset + safe_limit,
+                offset.checked_add(safe_limit).ok_or_else(|| crate::error::AppError::validation("Page end exceeds the supported range"))?,
                 select_list,
                 row_num_order,
                 qualified,

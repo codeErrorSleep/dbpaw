@@ -34,8 +34,14 @@ impl PostgresDriver {
     }
 }
 
+const DIALECT: crate::sql::dialect::SqlDialect = crate::sql::dialect::SqlDialect::Postgres;
+
 #[async_trait]
 impl DatabaseDriver for PostgresDriver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        DIALECT
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::ROUTINES
             | DriverCapabilities::SEQUENCES

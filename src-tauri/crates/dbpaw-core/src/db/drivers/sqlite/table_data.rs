@@ -1,5 +1,6 @@
 use crate::error::AppError;
 use crate::models::TableDataResponse;
+use crate::sql::dialect::PageWindow;
 use sqlx::{Column, Row};
 use std::collections::HashMap;
 
@@ -7,7 +8,7 @@ use super::metadata::{pragma_table_info_sql, sqlite_table_ref};
 use super::query::sqlite_cell_to_json;
 
 fn quote_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('\"', "\"\""))
+    super::DIALECT.quote_identifier(ident)
 }
 
 pub struct SqliteTableData {
@@ -51,7 +52,7 @@ impl SqliteTableData {
         let start = std::time::Instant::now();
         let safe_page = if page < 1 { 1 } else { page };
         let safe_limit = if limit < 1 { 100 } else { limit };
-        let offset = (safe_page - 1) * safe_limit;
+        let offset = PageWindow::new(safe_page, safe_limit)?.offset();
         let table_ref = sqlite_table_ref(&schema, &table);
 
         let filter = filter.map(|f| super::super::normalize_quotes(&f));

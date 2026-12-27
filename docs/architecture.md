@@ -53,6 +53,15 @@ DbPaw separates frontend (React/TypeScript) from backend (Rust) with communicati
 - SSH tunneling: Transparent port forwarding for remote database access
 - Error messages: Use `conn_failed_error()` to provide context-aware hints (TLS issues, auth failures, network problems)
 
+## SQL dialects
+
+Use `DatabaseDriver::sql_dialect()` for an open connection. The [SQL dialect module](../src-tauri/crates/dbpaw-core/src/sql/dialect.rs) lives in `dbpaw-core`. Native SQL drivers share a dialect constant with their query helpers. For a JDBC profile, the [JDBC mapping](../src-tauri/crates/dbpaw-core/src/db/drivers/jdbc/dialect.rs) checks both the Java driver class and URL prefix. An unknown or mismatched pair yields `Generic`. The JDBC agent still uses JDBC metadata for quoting and its existing cursor for paging.
+
+- Pass individual names to `quote_identifier` or `qualified_table`. The driver validates names and chooses the schema first. Use `None` to omit the schema. Dots inside a name stay inside the quotes.
+- Construct `PageWindow::new(page, limit)` after applying driver defaults. It checks the one-based page and guards against offset overflow. Bind the numeric values when the driver supports placeholders. For generated SQL with literal limits, `page_clause` returns the suffix without a leading space.
+- SQL Server keeps its native TOP and ROW_NUMBER path. Its OFFSET/FETCH syntax requires ordering. Generic, Dameng, Kingbase and OceanBase do not generate a pagination suffix until compatibility is established. Do not treat dialect detection alone as evidence of server capabilities.
+- Keep user SQL in the existing splitter and query guard. Dialect functions only build fragments from structured inputs.
+
 ## Common Frontend-Backend Communication Pattern
 
 ```typescript

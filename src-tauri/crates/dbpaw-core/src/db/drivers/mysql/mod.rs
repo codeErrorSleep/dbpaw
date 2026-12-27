@@ -60,8 +60,18 @@ impl MysqlDriver {
     }
 }
 
+fn quote_mysql_ident(ident: &str) -> String {
+    DIALECT.quote_identifier(ident)
+}
+
+const DIALECT: crate::sql::dialect::SqlDialect = crate::sql::dialect::SqlDialect::MySql;
+
 #[async_trait]
 impl DatabaseDriver for MysqlDriver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        DIALECT
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::ROUTINES
             | DriverCapabilities::EVENTS
