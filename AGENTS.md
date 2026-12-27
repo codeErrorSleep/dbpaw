@@ -178,6 +178,8 @@ it never happens again.
 
 ## General
 
+- Use `bun run rust:disk` for build-space reports on macOS and Linux. It measures deps and incremental together so shared hard links are counted once.
+
 - `CLAUDE.md` is a **table of contents** — it points to deeper docs but does
   not duplicate them. If you need architecture details, read `docs/architecture.md`.
   If you need commands, read `docs/commands.md`.

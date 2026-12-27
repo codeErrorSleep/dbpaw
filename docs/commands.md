@@ -27,6 +27,14 @@ Quick reference:
 - `bun run lint:rust` - Check Rust code (`cargo check`)
 - `bun run format` - Format TypeScript files with Prettier
 
+## Rust disk usage
+
+Run `bun run rust:disk` on macOS or Linux to inspect the Cargo target directory, free space and bundled DuckDB outputs. This works with `CARGO_TARGET_DIR`. The report is read-only. The DuckDB subtotal is already included in the build and dependency directories.
+
+Check usage when changing toolchains or dependency features. Multiple build hashes can be active at once. If space runs low, stop builds first and review incremental outputs. Cleaning `libduckdb-sys` also removes active artifacts and forces an expensive C++ rebuild. Avoid automatic full cleans.
+
+Development and test builds omit debug symbols for `libduckdb-sys` only. To debug DuckDB internals, temporarily override the package profile with `cargo test --config 'profile.dev.package.libduckdb-sys.debug=2' --manifest-path src-tauri/Cargo.toml --lib duckdb`. Changing the profile can create another set of build artifacts.
+
 ## Website
 - `bun run website:dev` - Run Astro marketing site locally
 - `bun run website:build` - Build marketing site
