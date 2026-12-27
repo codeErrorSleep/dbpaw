@@ -113,3 +113,84 @@ async fn jdbc_h2_saved_connection_shares_catalog_and_invalidates_sessions() {
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+#[ignore = "IT_DB=jdbc-h2 with a temporary HOME and H2_JAR"]
+async fn jdbc_h2_cancel_active_and_queued_queries() {
+    use tokio::time::{sleep, timeout, Duration};
+    let (home, form, profile) = fixture("cancel");
+    let state = AppState::new();
+    let db = LocalDb::init_with_app_dir(&home.join("cancel-local"))
+        .await
+        .unwrap();
+    *state.local_db.lock().await = Some(Arc::new(db));
+    save_profile(&state, "cancel", profile, false)
+        .await
+        .unwrap();
+    let id = connection::create_connection_direct(&state, form)
+        .await
+        .unwrap()
+        .id;
+    let execute = |sql: &str, key: &str| {
+        Box::pin(query::execute_query_by_id_direct(
+            &state,
+            id,
+            sql.to_owned(),
+            Some("CANCEL".into()),
+            None,
+            Some(key.to_owned()),
+        ))
+    };
+    let cancel = |key: &str| {
+        Box::pin(query::cancel_query_direct(
+            &state,
+            id.to_string(),
+            key.to_owned(),
+        ))
+    };
+    execute("CREATE TABLE markers(id INT)", "setup")
+        .await
+        .unwrap();
+    let pool = state
+        .pool_manager
+        .get_connection(&id.to_string())
+        .await
+        .unwrap();
+    assert!(pool
+        .capabilities()
+        .contains(crate::db::drivers::DriverCapabilities::QUERY_WITH_ID));
+    let long = execute("SELECT SUM(X) FROM SYSTEM_RANGE(1, 1000000000)", "long");
+    let queued = async {
+        sleep(Duration::from_millis(150)).await;
+        execute("INSERT INTO markers VALUES (1)", "queued").await
+    };
+    let control = async {
+        sleep(Duration::from_millis(300)).await;
+        assert!(!cancel("wrong-id").await.unwrap());
+        assert!(cancel("queued").await.unwrap());
+        assert!(!cancel("queued").await.unwrap());
+        assert!(cancel("long").await.unwrap());
+    };
+    let (long, queued, ()) = timeout(Duration::from_secs(12), async {
+        tokio::join!(long, queued, control)
+    })
+    .await
+    .unwrap();
+    for result in [long, queued] {
+        assert_eq!(
+            result.unwrap_err().code(),
+            crate::error::codes::QUERY_CANCELLED
+        );
+    }
+    assert!(!cancel("long").await.unwrap());
+    let rows = execute("SELECT 'ready' AS LABEL FROM markers", "verify")
+        .await
+        .unwrap();
+    assert!(rows.data.is_empty());
+    let rows = execute("SELECT 'ready' AS LABEL", "long").await.unwrap();
+    assert_eq!(rows.data[0]["LABEL"], "ready");
+    connection::delete_connection_direct(&state, id)
+        .await
+        .unwrap();
+    remove_profile(&state, "cancel").await.unwrap();
+}

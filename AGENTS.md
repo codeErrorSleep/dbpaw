@@ -6,6 +6,8 @@ it never happens again.
 
 ## Rust / Cargo
 
+- An uncaught JDBC worker failure must terminate the agent. Replacing the worker leaves Rust waiting forever for the missing protocol reply.
+
 - Tauri injects `Channel<T>` as a command argument. Wrapping it in `Option` requires an unavailable Deserialize implementation. Pass a channel with a no-op listener when the caller does not need progress.
 
 - Check actual disk usage before estimating build-cache savings. Cargo package clean dry runs can list the same DuckDB paths twice. Deduplicate paths and account for hard links before reporting reclaimable space.
@@ -132,6 +134,9 @@ it never happens again.
   expose engine details through table metadata instead.
 
 ## Testing
+
+- Use visible, exact connection names in editor setup. Hidden saved-query labels can contain the same connection name in parentheses and intercept a partial text locator.
+- Box large Rust command futures before joining multiple queries and cancellation in a debug test. Keeping them inline can overflow the default test thread stack.
 
 - Cross-driver connectivity probes should select a text constant. Integer query results may intentionally be returned as strings to preserve precision; do not mistake that representation for a proxy or connectivity failure.
 - SQL Server containers can generate self-signed certificates. For JDBC SQLState 08S01, verify the underlying TLS exception before diagnosing a certificate issue. Scope any trustServerCertificate=true override to the disposable test container and keep certificate validation enabled in the preset.

@@ -42,8 +42,10 @@ pub(super) async fn execute_query_core(
         .unwrap_or(false);
     let prepared = prepare_query(&query, driver.as_deref());
     let guarded_query = prepared.executed_sql.clone();
-    if cancellation_supported {
-        register_running_query(id, &query_id).await;
+    if cancellation_supported && !register_running_query(id, &query_id).await {
+        return Err(AppError::validation(
+            "Query ID already in use on this connection",
+        ));
     }
 
     let result =

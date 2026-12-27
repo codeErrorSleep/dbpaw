@@ -157,9 +157,7 @@ async fn cancel_query_core(
     let db = local_db.ok_or_else(|| AppError::internal("Local DB not initialized"))?;
     let form = db.get_connection_form_by_id(connection_id).await?;
 
-    execute_cancel_query(connection_id, &query_id, &form)
-        .await
-        .map_err(AppError::internal)
+    execute_cancel_query(state, connection_id, &query_id, &form).await
 }
 
 #[tauri::command]
@@ -250,6 +248,7 @@ mod tests {
 
         let generated = make_query_id(7, Some("   ".to_string()));
         assert!(generated.starts_with("q-7-"));
+        assert_ne!(generated, make_query_id(7, None));
     }
 
     #[test]

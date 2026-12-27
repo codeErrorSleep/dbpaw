@@ -1,4 +1,5 @@
 mod cache;
+mod cancellation;
 #[cfg(test)]
 mod docker_tests;
 mod downloads;
@@ -9,7 +10,7 @@ mod properties;
 mod repository;
 mod transport;
 
-use super::{conn_failed_error, DatabaseDriver, DriverResult};
+use super::{conn_failed_error, DatabaseDriver, DriverCapabilities, DriverResult};
 use crate::{error::AppError, models::*};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -18,7 +19,7 @@ use serde_json::Value;
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    process::{Child, Command},
+    process::{Child, ChildStdin, ChildStdout, Command},
     sync::Mutex,
     time::timeout,
 };
@@ -35,6 +36,7 @@ pub struct Profile {
 
 pub struct JdbcDriver {
     child: Mutex<Option<Child>>,
+    queries: cancellation::Queries,
 }
 
 pub(crate) fn profile_id(form: &ConnectionForm) -> DriverResult<&str> {
@@ -90,6 +92,7 @@ impl JdbcDriver {
             })?;
         let driver = Self {
             child: Mutex::new(Some(child)),
+            queries: Default::default(),
         };
         let mut config = vec![
             profile.class.as_str(),
@@ -110,20 +113,17 @@ impl JdbcDriver {
         Ok(driver)
     }
 
-    async fn exchange(child: &mut Child, fields: &[&str]) -> std::io::Result<Value> {
+    async fn send(input: &mut ChildStdin, fields: &[&str]) -> std::io::Result<()> {
         let mut line = fields
             .iter()
             .map(|v| STANDARD.encode(v))
             .collect::<Vec<_>>()
             .join("\t");
         line.push('\n');
-        child
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(line.as_bytes())
-            .await?;
-        let out = child.stdout.as_mut().unwrap();
+        input.write_all(line.as_bytes()).await
+    }
+
+    async fn receive(out: &mut ChildStdout) -> std::io::Result<Value> {
         let size = out.read_u32().await?;
         if size > 64 * 1024 * 1024 {
             return Err(std::io::Error::other("JDBC response too large"));
@@ -134,22 +134,77 @@ impl JdbcDriver {
     }
 
     async fn call<T: DeserializeOwned>(&self, fields: &[&str]) -> DriverResult<T> {
+        self.call_inner(fields, None).await
+    }
+
+    async fn exchange(
+        child: &mut Child,
+        fields: &[&str],
+        request: Option<cancellation::Request>,
+    ) -> std::io::Result<Value> {
+        let input = child.stdin.as_mut().unwrap();
+        Self::send(input, fields).await?;
+        let reply = Self::receive(child.stdout.as_mut().unwrap());
+        let Some(request) = request else {
+            return reply.await;
+        };
+        // Never restart a partial frame read. The agent emits one response per
+        // operation; the control message does not produce its own frame.
+        tokio::pin!(reply);
+        tokio::select! {
+            biased;
+            value = &mut reply => value,
+            ack = request => {
+                if let Ok(ack) = ack {
+                    Self::send(input, &["cancel", fields[2]]).await?;
+                    let value = reply.await?;
+                    let _ = ack.send(value["cancelled"] == true);
+                    Ok(value)
+                } else {
+                    reply.await
+                }
+            }
+        }
+    }
+
+    async fn call_inner<T: DeserializeOwned>(
+        &self,
+        fields: &[&str],
+        mut request: Option<cancellation::Request>,
+    ) -> DriverResult<T> {
         // Take ownership during I/O. Dropping a cancelled future also drops the
         // child, so its pending response cannot be read by the next request.
-        let mut slot = self.child.lock().await;
+        let mut slot = if let Some(rx) = request.as_mut() {
+            tokio::select! {
+                biased;
+                ack = rx => {
+                    if let Ok(ack) = ack { let _ = ack.send(true); }
+                    return Err(cancellation::cancelled());
+                }
+                guard = self.child.lock() => guard,
+            }
+        } else {
+            self.child.lock().await
+        };
         let mut child = slot
             .take()
             .ok_or_else(|| conn_failed_error(&"JDBC session ended"))?;
-        let value = timeout(Duration::from_secs(120), Self::exchange(&mut child, fields))
-            .await
-            .map_err(|_| conn_failed_error(&"JDBC timed out. Execution status unknown."))?
-            .map_err(|_| {
-                conn_failed_error(&"JDBC agent communication failed. Execution status unknown.")
-            })?;
+        let value = timeout(
+            Duration::from_secs(120),
+            Self::exchange(&mut child, fields, request),
+        )
+        .await
+        .map_err(|_| conn_failed_error(&"JDBC timed out. Execution status unknown."))?
+        .map_err(|_| {
+            conn_failed_error(&"JDBC agent communication failed. Execution status unknown.")
+        })?;
         if let Some(message) = value.get("connectionFailure").and_then(Value::as_str) {
             return Err(conn_failed_error(&format!("JDBC: {message}")));
         }
         *slot = Some(child);
+        if value["cancelled"] == true {
+            return Err(cancellation::cancelled());
+        }
         if let Some(message) = value.get("failure").and_then(Value::as_str) {
             return Err(AppError::query_failed(format!("JDBC: {message}")));
         }
@@ -160,6 +215,23 @@ impl JdbcDriver {
 
 #[async_trait]
 impl DatabaseDriver for JdbcDriver {
+    fn capabilities(&self) -> DriverCapabilities {
+        DriverCapabilities::QUERY_WITH_ID
+    }
+    async fn cancel_query(&self, id: &str) -> DriverResult<bool> {
+        Ok(self.queries.cancel(id).await)
+    }
+    async fn execute_query_with_id(
+        &self,
+        sql: String,
+        id: Option<&str>,
+    ) -> DriverResult<QueryResult> {
+        let Some(id) = id else {
+            return self.execute_query(sql).await;
+        };
+        let (_guard, rx) = self.queries.register(id)?;
+        self.call_inner(&["query", &sql, id], Some(rx)).await
+    }
     fn can_replay_after_disconnect(&self) -> bool {
         false
     }

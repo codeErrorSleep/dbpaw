@@ -18,11 +18,7 @@ pub(super) fn make_query_id(connection_id: i64, provided: Option<String>) -> Str
             return trimmed.to_string();
         }
     }
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    format!("q-{}-{}", connection_id, ts)
+    format!("q-{}-{}", connection_id, uuid::Uuid::new_v4())
 }
 
 pub(super) async fn resolve_driver(state: &AppState, id: i64) -> Option<String> {
@@ -38,14 +34,25 @@ pub(super) async fn resolve_driver(state: &AppState, id: i64) -> Option<String> 
 
 pub(super) fn supports_query_cancellation(driver: &str) -> bool {
     let d = driver.to_ascii_lowercase();
-    d == "clickhouse" || crate::db::drivers::is_mysql_family_driver(&d)
+    matches!(d.as_str(), "clickhouse" | "jdbc") || crate::db::drivers::is_mysql_family_driver(&d)
 }
 
 pub(super) async fn execute_cancel_query(
+    state: &AppState,
     connection_id: i64,
     query_id: &str,
     form: &crate::models::ConnectionForm,
 ) -> Result<bool, AppError> {
+    if form.driver == "jdbc" {
+        let Some(driver) = state
+            .pool_manager
+            .get_connection(&connection_id.to_string())
+            .await
+        else {
+            return Ok(false);
+        };
+        return driver.cancel_query(query_id).await;
+    }
     if form.driver.eq_ignore_ascii_case("clickhouse") {
         let driver = crate::db::drivers::clickhouse::ClickHouseDriver::connect(form).await?;
         driver.kill_query(query_id).await?;
@@ -67,12 +74,12 @@ pub(super) async fn execute_cancel_query(
     }
 }
 
-pub(super) async fn register_running_query(connection_id: i64, query_id: &str) {
+pub(super) async fn register_running_query(connection_id: i64, query_id: &str) -> bool {
     let mut guard = running_queries().lock().await;
     guard
         .entry(connection_id)
         .or_default()
-        .insert(query_id.to_string());
+        .insert(query_id.to_string())
 }
 
 pub(super) async fn unregister_running_query(connection_id: i64, query_id: &str) {

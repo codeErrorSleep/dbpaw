@@ -115,6 +115,10 @@ pub trait DatabaseDriver: Send + Sync {
         order_by: Option<String>,
     ) -> DriverResult<TableDataResponse>;
     async fn execute_query(&self, sql: String) -> DriverResult<QueryResult>;
+    /// Cancel a query through the existing session, if supported.
+    async fn cancel_query(&self, _query_id: &str) -> DriverResult<bool> {
+        Ok(false)
+    }
     async fn execute_query_with_id(
         &self,
         sql: String,
