@@ -175,6 +175,7 @@ pub fn duckdb_value_to_json(value: &DuckValue) -> serde_json::Value {
             serde_json::Value::Object(obj)
         }
         DuckValue::Union(v) => duckdb_value_to_json(v),
+        _ => serde_json::Value::String(format!("{value:?}")),
     }
 }
 
@@ -206,6 +207,7 @@ pub fn duckdb_value_ref_type_name(value: &ValueRef<'_>) -> &'static str {
         ValueRef::Array(_, _) => "ARRAY",
         ValueRef::Map(_, _) => "MAP",
         ValueRef::Union(_, _) => "UNION",
+        _ => "UNKNOWN",
     }
 }
 
@@ -264,5 +266,6 @@ pub fn duckdb_cell_to_json(
         | ValueRef::Array(_, _)
         | ValueRef::Map(_, _)
         | ValueRef::Union(_, _) => duckdb_value_to_json(&value.to_owned()),
+        _ => return Err(AppError::unsupported("Unsupported DuckDB column type")),
     })
 }
