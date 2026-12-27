@@ -6,8 +6,6 @@ it never happens again.
 
 ## Rust / Cargo
 
-- Measure build subdirectories together with one `du` invocation. Separate measurements can count hard-linked files twice across deps and incremental. Cargo clean previews may also repeat paths.
-
 - After modifying any `.rs` file, always run `cargo check` before declaring
   done. TypeScript compilation alone does not catch Rust errors.
 - In a dirty worktree, do not run broad `cargo fmt` for a narrow Rust change.
@@ -179,6 +177,8 @@ it never happens again.
   --bundles app` for macOS updater builds.
 
 ## General
+
+- Use `bun run rust:disk` for build-space reports on macOS and Linux. It measures deps and incremental together so shared hard links are counted once.
 
 - `CLAUDE.md` is a **table of contents** — it points to deeper docs but does
   not duplicate them. If you need architecture details, read `docs/architecture.md`.
