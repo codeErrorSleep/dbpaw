@@ -187,7 +187,7 @@ class DbPawJdbc {
             case "tables" -> tables(a[1]);
             case "columns" -> columns(a[1], a[2]);
             case "metadata" -> metadata(a[1], a[2]);
-            case "query" -> query(a[1], 0, 10000, false);
+            case "query" -> query(a[1]);
             case "page" -> page(a);
             case "edits" -> edits(a);
             default -> throw new IllegalArgumentException();
@@ -385,17 +385,109 @@ class DbPawJdbc {
         }
     }
 
+    String resolveColumn(Map<String,Integer> columns, String name) throws SQLException {
+        if (columns.containsKey(name)) return name;
+        String found = null;
+        for (String col : columns.keySet()) {
+            if (!col.equalsIgnoreCase(name)) continue;
+            if (found != null) throw new SQLException("Ambiguous column", "42702");
+            found = col;
+        }
+        if (found == null) throw new SQLException("Unknown column", "42S22");
+        return found;
+    }
+
+    void appendKeys(String schema, String table, Map<String,String> order) throws SQLException {
+        var keys = new TreeMap<Integer,String>();
+        try (var rs = meta.getPrimaryKeys(db.getCatalog(), schema.isEmpty() ? null : schema, table)) {
+            while (rs.next()) {
+                if (table.equals(rs.getString("TABLE_NAME"))
+                        && schema.equals(Objects.toString(rs.getString("TABLE_SCHEM"), ""))) {
+                    keys.put(rs.getInt("KEY_SEQ"), rs.getString("COLUMN_NAME"));
+                }
+            }
+        } catch (SQLFeatureNotSupportedException unsupported) {
+            return;
+        }
+        for (String key : keys.values()) order.putIfAbsent(key, " ASC");
+    }
+
+    PreparedStatement preparePage(String sql, List<String> values, List<Integer> types) throws SQLException {
+        var statement = db.prepareStatement(sql);
+        try {
+            for (int i = 0; i < values.size(); i++) {
+                statement.setObject(i+1, values.get(i), types.get(i));
+            }
+            return statement;
+        } catch (SQLException | RuntimeException e) {
+            statement.close();
+            throw e;
+        }
+    }
+
     Object page(String[] a) throws SQLException {
+        long start = System.nanoTime();
         String table = (a[1].isEmpty() ? "" : quote(a[1])+".") + quote(a[2]);
-        String suffix = a[5].isEmpty() ? "" : " ORDER BY " + quote(a[5]) + (a[6].equalsIgnoreCase("desc") ? " DESC" : " ASC");
+        long offset = Long.parseLong(a[3]);
         int limit = Integer.parseInt(a[4]);
-        long offset = Math.multiplyExact(Long.parseLong(a[3])-1, limit);
-        var result = query("SELECT * FROM " + table + suffix, offset, limit, true);
-        if (a[7].equals("true")) {
-            try (var st = db.createStatement(); var rs = st.executeQuery("SELECT COUNT(*) FROM " + table)) {
+        String clause = a[6];
+        int minimumVersion = Integer.parseInt(a[7]);
+        boolean requiresOrder = Boolean.parseBoolean(a[8]);
+        var columns = new LinkedHashMap<String,Integer>();
+        if (a.length > 9) {
+            try (var st = db.createStatement(); var rs = st.executeQuery("SELECT * FROM "+table+" WHERE 1=0")) {
+                var m = rs.getMetaData();
+                for (int i = 1; i <= m.getColumnCount(); i++)
+                    columns.put(m.getColumnLabel(i), m.getColumnType(i));
+            }
+        }
+        var filter = new StringBuilder();
+        var values = new ArrayList<String>();
+        var types = new ArrayList<Integer>();
+        var order = new LinkedHashMap<String,String>();
+        int type = Types.VARCHAR;
+        // Only the Rust grid compiler emits "sql" fragments (fixed operators).
+        // Column names and parameter values always travel in distinct fields.
+        for (int i = 9; i < a.length; i += 2) {
+            String text = a[i+1];
+            switch (a[i]) {
+                case "sql" -> filter.append(text);
+                case "column" -> {
+                    String column = resolveColumn(columns, text);
+                    type = columns.get(column);
+                    filter.append(quote(column));
+                }
+                case "value" -> {
+                    filter.append('?');
+                    values.add(text);
+                    types.add(type);
+                }
+                case "asc", "desc" -> {
+                    String name = resolveColumn(columns, text);
+                    if (order.put(name, a[i].equals("desc") ? " DESC" : " ASC") != null)
+                        throw new SQLException("Duplicate sort key", "42000");
+                }
+                default -> throw new IllegalArgumentException();
+            }
+        }
+        if (!clause.isEmpty()) appendKeys(a[1], a[2], order);
+        if ((requiresOrder && order.isEmpty())
+                || (minimumVersion > 0 && meta.getDatabaseMajorVersion() < minimumVersion))
+            clause = "";
+        String from = " FROM " + table + (filter.isEmpty() ? "" : " WHERE " + filter);
+        var ordering = new StringJoiner(", ", " ORDER BY ", "").setEmptyValue("");
+        for (var entry : order.entrySet()) ordering.add(quote(entry.getKey()) + entry.getValue());
+        String sql = "SELECT *" + from + ordering + (clause.isEmpty() ? "" : " " + clause);
+        Map<String,Object> result;
+        try (var st = preparePage(sql, values, types); var rs = st.executeQuery()) {
+            result = rows(rs, clause.isEmpty() ? offset : 0, limit, true);
+        }
+        if (Boolean.parseBoolean(a[5])) {
+            try (var st = preparePage("SELECT COUNT(*)"+from, values, types); var rs = st.executeQuery()) {
                 if (rs.next()) result.put("total", rs.getLong(1));
             }
         }
+        result.put("timeTakenMs", (System.nanoTime()-start)/1000000);
         return result;
     }
 
@@ -415,13 +507,35 @@ class DbPawJdbc {
         };
     }
 
-    Map<String,Object> query(String sql, long offset, int limit, boolean page) throws SQLException {
+    Map<String,Object> rows(ResultSet rs, long offset, int limit, boolean page) throws SQLException {
         var result = new HashMap<String,Object>();
         var data = new ArrayList<Object>();
         var cols = new ArrayList<Object>();
         result.put("columns", cols);
         result.put("data", data);
         result.put("success", true);
+        var m = rs.getMetaData();
+        var labels = new ArrayList<String>();
+        for (int i=1; i<=m.getColumnCount(); i++) {
+            String name = m.getColumnLabel(i);
+            String label = name;
+            for (int n=2; labels.contains(label); n++) label = name + "_" + n;
+            labels.add(label);
+            cols.add(Map.of("name", label, "type", m.getColumnTypeName(i)));
+        }
+        while (offset > 0 && rs.next()) offset--;
+        while (offset == 0 && data.size() < limit && rs.next()) {
+            var row = new LinkedHashMap<String,Object>();
+            for (int i=1; i<=labels.size(); i++) row.put(labels.get(i-1), cell(rs, i, m.getColumnType(i)));
+            data.add(row);
+        }
+        if (!page && data.size() == limit && rs.next()) return Map.of("failure", "More than 10000 rows. Limit the query.");
+        result.put("rowCount", data.size());
+        return result;
+    }
+
+    Map<String,Object> query(String sql) throws SQLException {
+        Map<String,Object> result;
         long start = System.nanoTime();
         try (var st = db.createStatement()) {
             synchronized (this) {
@@ -429,25 +543,14 @@ class DbPawJdbc {
                 activeStatement = st;
             }
             if (!st.execute(sql)) {
+                result = new HashMap<>();
+                result.put("columns", List.of());
+                result.put("data", List.of());
+                result.put("success", true);
                 result.put("rowCount", Math.max(0, st.getUpdateCount()));
             } else try (var rs = st.getResultSet()) {
-                var m = rs.getMetaData();
-                var labels = new ArrayList<String>();
-                for (int i=1; i<=m.getColumnCount(); i++) {
-                    String name = m.getColumnLabel(i);
-                    String label = name;
-                    for (int n=2; labels.contains(label); n++) label = name + "_" + n;
-                    labels.add(label);
-                    cols.add(Map.of("name", label, "type", m.getColumnTypeName(i)));
-                }
-                while (offset > 0 && rs.next()) offset--;
-                while (data.size() < limit && rs.next()) {
-                    var row = new LinkedHashMap<String,Object>();
-                    for (int i=1; i<=labels.size(); i++) row.put(labels.get(i-1), cell(rs, i, m.getColumnType(i)));
-                    data.add(row);
-                }
-                if (!page && data.size() == limit && rs.next()) return Map.of("failure", "More than 10000 rows. Limit the query.");
-                result.put("rowCount", data.size());
+                result = rows(rs, 0, 10000, false);
+                if (result.containsKey("failure")) return result;
             }
         }
         result.put("timeTakenMs", (System.nanoTime()-start)/1000000);

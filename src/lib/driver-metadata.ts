@@ -371,6 +371,9 @@ export const quoteIdentifierForDriver = (
   if (quoteStyle === "bracket") {
     return `[${name.replace(/]/g, "]]")}]`;
   }
+  if (driver === "jdbc") {
+    return `"${name.replace(/"/g, '""')}"`;
+  }
   return `"${name}"`;
 };
 

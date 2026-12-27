@@ -105,8 +105,17 @@ H2 内存库的数据只在该进程存活期间保留。测试连接会单独�
 - 每个已连接的配置使用一个 Java 进程和一个常驻 JDBC 会话。表格写入会临时打开另一个连接。请求串行处理，同一连接的标签页共享会话。请勿在多个标签页并行管理事务。
 - 支持执行单条 SQL、读取第一个结果集或受影响行数、浏览当前 catalog 的表和视图、字段、主键、索引、外键。元数据覆盖取决于厂商驱动。
 - SQL 直接交给 JDBC 执行。结果超过 10,000 行会报错，请在查询中显式限制范围。响应上限为 64 MiB，Java 堆上限为 256 MiB。大字段可能更早耗尽内存。BIGINT、DECIMAL、时间等以文本传递，二进制以 Base64 传递。
-- 表格支持分页和单列排序，分页通过游标跳过前面的行，深分页成本较高。有完整主键元数据的表可以直接增删改。过滤和多列排序请使用 SQL 编辑器。未提供通用 DDL 还原。
+- 表格支持分页、条件过滤和多列排序。有完整主键元数据的表可以直接增删改。未提供通用 DDL 还原。
 - 连接启动超时 30 秒，单次代理请求超时 120 秒。进程中断或超时时，写入可能已生效。DbPaw 不会自动重放，请核实结果后再操作。驱动错误仅返回 SQLState 和厂商错误号，以免泄露连接信息。
+
+## 表格查询
+
+在工具栏的 WHERE 框输入 `status = 'active' AND id BETWEEN 10 AND 99`，在 ORDER BY 框输入 `created_at DESC, id ASC`。两个框都可以省略开头的关键字。开启总数统计后，显示的是符合筛选条件的行数。
+
+- 筛选支持单列与字面量比较、`LIKE`、`IN`、`BETWEEN`、`IS NULL` 及其否定形式，可用括号和 `AND`、`OR` 组合。字符串用单引号，如 `name = 'O''Reilly'`。值通过 JDBC 参数绑定。函数、子查询等复杂表达式请在 SQL 编辑器中执行。
+- 排序最多指定 32 列，每列可选 `ASC` 或 `DESC`，默认升序。工具栏排序优先，清空后使用表头排序。原生分页会在排序末尾补齐可读取的主键列。没有唯一排序依据时，跨页顺序可能变化。
+- H2、MySQL、MariaDB、PostgreSQL 和 openGauss 使用 `LIMIT/OFFSET`。Db2、Oracle 12 及以上和 SQL Server 2012 及以上使用 `OFFSET/FETCH`。
+- 通用方言、达梦、人大金仓、OceanBase、上述旧版 Oracle 和 SQL Server，以及缺少排序列和主键的 SQL Server 表，使用游标跳过前面的行。筛选和指定的排序仍由数据库执行，深分页成本较高。
 
 ## 表格写入
 
@@ -158,6 +167,6 @@ IT_DB=jdbc bun run test:integration
 
 需要本机 Docker、JDK 17+ 和 Maven Central 网络访问。测试按顺序启动 MySQL 8.4、MariaDB 11、PostgreSQL 16 和 SQL Server 2022 Developer，最后一项在 ARM 主机上需要支持运行 linux/amd64 镜像。测试只使用临时容器，端口随机绑定到 127.0.0.1，不支持 IT_REUSE_LOCAL_DB=1。
 
-测试与驱动管理中心共用 `src/lib/jdbc-presets.json`。每个用例下载预设 JAR，在临时目录保存配置，再检查连接、增删改查、主外键、索引、分页排序、中文、NULL、大整数精度、SQL 出错后的会话和关闭行为。
+测试与驱动管理中心共用 `src/lib/jdbc-presets.json`。每个用例下载预设 JAR，在临时目录保存配置，再检查连接、增删改查、主外键、索引、分页、条件过滤、多列排序、过滤后总数、中文、NULL、大整数精度、SQL 出错后的会话和关闭行为。
 
 PostgreSQL 用例额外验证 HTTP CONNECT 转发，并验证中止 `pg_sleep` 后在原连接继续执行 SQL。SQL Server 用例先确认默认配置拒绝容器的自签名证书，再仅对临时容器设置 `trustServerCertificate=true` 执行读写。遇到证书校验失败时，请检查主机名、证书链和 Java 信任库。单独的 SQLState 08S01 不能确定故障原因。

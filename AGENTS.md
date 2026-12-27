@@ -107,6 +107,7 @@ it never happens again.
 - An SSH listener thread must hold only a weak reference to its shutdown guard. A strong reference prevents the last connection owner from releasing the listener.
 
 - Keep dbpaw-core independent of Tauri. Run cargo tests for both workspace members so moving a module into the core does not silently drop its tests from CI.
+- Apply JDBC page offsets once, in SQL or in the cursor fallback. When skipping past the last row, stop after the first false result from ResultSet.next(). Forward-only drivers may reject another call.
 - Never replay a JDBC operation after losing the agent response. The database may already have committed the write. Discard that session and reconnect on the next request.
 
 - Decode nullable SQLite JSON columns with `try_get::<Option<String>, _>()` before parsing. Reading SQL NULL as `String` can yield an empty string and break existing connections with JSON EOF errors. Nullable ports also need `Option<i64>` decoding: SQL NULL read as an integer can become `Some(0)` and fail validation even when SSH is disabled.

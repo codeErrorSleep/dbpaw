@@ -311,15 +311,50 @@ impl DatabaseDriver for JdbcDriver {
                 "Invalid JDBC page or limit (1..10000)",
             ));
         }
-        crate::sql::dialect::PageWindow::new(page, limit)?;
-        if [filter, order_by]
-            .iter()
-            .flatten()
-            .any(|s| !s.trim().is_empty())
-        {
-            return Err(AppError::unsupported(
-                "Use the SQL editor for JDBC filters or custom ordering",
-            ));
+        use crate::sql::{
+            dialect::{PageWindow, SqlDialect},
+            table_query::{filter as parse_filter, ordering, Part},
+        };
+        let window = PageWindow::new(page, limit)?;
+        let conditions = parse_filter(filter.as_deref().unwrap_or(""))?;
+        let sorts = ordering(
+            order_by.as_deref().unwrap_or(""),
+            sort_column.as_deref().unwrap_or(""),
+            sort_direction.as_deref().unwrap_or(""),
+        )?;
+        // The agent appends missing primary keys and falls back to the cursor
+        // if the server version or mandatory SQL Server ordering is unavailable.
+        let clause = match self.dialect.page_clause(window, true) {
+            Ok(sql) => sql,
+            Err(AppError::Unsupported { .. }) => String::new(),
+            Err(err) => return Err(err),
+        };
+        let min_version = match self.dialect {
+            SqlDialect::SqlServer => 11,
+            SqlDialect::Oracle => 12,
+            _ => 0,
+        };
+        let mut fields = vec![
+            "page".into(),
+            schema,
+            table,
+            window.offset().to_string(),
+            limit.to_string(),
+            include_total.to_string(),
+            clause,
+            min_version.to_string(),
+            (self.dialect == SqlDialect::SqlServer).to_string(),
+        ];
+        for part in conditions {
+            let (kind, text) = match part {
+                Part::Sql(s) => ("sql", s.to_owned()),
+                Part::Column(s) => ("column", s),
+                Part::Parameter(s) => ("value", s),
+            };
+            fields.extend([kind.to_owned(), text]);
+        }
+        for (name, desc) in sorts {
+            fields.extend([if desc { "desc" } else { "asc" }.to_owned(), name]);
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -328,18 +363,8 @@ impl DatabaseDriver for JdbcDriver {
             total: Option<i64>,
             time_taken_ms: i64,
         }
-        let result: Page = self
-            .call(&[
-                "page",
-                &schema,
-                &table,
-                &page.to_string(),
-                &limit.to_string(),
-                sort_column.as_deref().unwrap_or(""),
-                sort_direction.as_deref().unwrap_or(""),
-                &include_total.to_string(),
-            ])
-            .await?;
+        let args: Vec<_> = fields.iter().map(String::as_str).collect();
+        let result: Page = self.call(&args).await?;
         Ok(TableDataResponse {
             data: result.data,
             total: result.total,
@@ -441,6 +466,110 @@ mod tests {
             crate::sql::query_guard::apply_default_limit("SELECT 1", Some("jdbc")),
             "SELECT 1"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires Java 17+ and H2_JAR"]
+    async fn jdbc_h2_grid_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = std::fs::canonicalize(std::env::var("H2_JAR").unwrap()).unwrap();
+        let profile =
+            serde_json::json!({"url":"jdbc:h2:mem:grid","class":"org.h2.Driver","jars":[jar]});
+        std::fs::write(dir.path().join("grid.json"), profile.to_string()).unwrap();
+        let mut db = JdbcDriver::open(&form("grid"), dir.path()).await.unwrap();
+        for sql in [
+            "SET QUERY_STATISTICS TRUE",
+            "CREATE TABLE t(id INT PRIMARY KEY, \"a,b\" INT, txt VARCHAR(80))",
+            "INSERT INTO t VALUES (1,2,'O''Reilly'),(2,2,'O''Reilly'),(3,1,NULL),(4,1,'other')",
+        ] {
+            db.execute_query(sql.into()).await.unwrap();
+        }
+        let page = db
+            .get_table_data(
+                "PUBLIC".into(),
+                "T".into(),
+                2,
+                1,
+                None,
+                None,
+                Some("(txt = 'O''Reilly' OR txt IS NULL) AND id > 0".into()),
+                Some("\"a,b\" DESC".into()),
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.total, Some(3));
+        assert_eq!(page.data[0]["ID"], 2);
+        let plans = db
+            .execute_query("SELECT SQL_STATEMENT FROM INFORMATION_SCHEMA.QUERY_STATISTICS".into())
+            .await
+            .unwrap();
+        assert!(plans.data.iter().any(|r| r["SQL_STATEMENT"]
+            .as_str()
+            .is_some_and(|q| q.contains("\"TXT\" = ?")
+                && q.ends_with("ORDER BY \"a,b\" DESC, \"ID\" ASC LIMIT 1 OFFSET 1"))));
+        let empty = db
+            .get_table_data(
+                "PUBLIC".into(),
+                "T".into(),
+                1,
+                10,
+                None,
+                None,
+                Some("txt = 'x'' OR 1=1 --'".into()),
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(empty.total, Some(0));
+        assert!(empty.data.is_empty());
+        assert!(db
+            .get_table_data_chunk(
+                "PUBLIC".into(),
+                "T".into(),
+                1,
+                1,
+                None,
+                None,
+                None,
+                Some("missing ASC".into())
+            )
+            .await
+            .is_err());
+        db.dialect = crate::sql::dialect::SqlDialect::Generic;
+        let fallback = db
+            .get_table_data_chunk(
+                "PUBLIC".into(),
+                "T".into(),
+                2,
+                1,
+                None,
+                None,
+                Some("id > 1".into()),
+                Some("id ASC".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fallback.data[0]["ID"], 3);
+        assert_eq!(fallback.total, None);
+        let beyond = db
+            .get_table_data(
+                "PUBLIC".into(),
+                "T".into(),
+                10,
+                2,
+                None,
+                None,
+                None,
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        assert!(beyond.data.is_empty());
+        assert_eq!(beyond.total, Some(4));
+        db.close().await;
     }
 
     #[tokio::test]

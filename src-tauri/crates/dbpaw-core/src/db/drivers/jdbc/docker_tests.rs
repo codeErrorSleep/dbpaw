@@ -217,6 +217,42 @@ async fn exercise(
     assert_eq!(page.total, Some(2));
     assert_eq!(page.data[0]["id"], "9007199254740993");
     assert_eq!(page.data[0]["txt"], "你好");
+    query("INSERT INTO paw_one VALUES(3,'same'),(4,'same'),(5,'other')")
+        .await
+        .unwrap();
+    let filtered = db
+        .get_table_data(
+            schema.into(),
+            "paw_one".into(),
+            2,
+            1,
+            Some("id".into()),
+            Some("asc".into()),
+            Some("id BETWEEN 3 AND 5 AND txt LIKE 'sam%'".into()),
+            Some("\"txt\" ASC, id DESC".into()),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.total, Some(2));
+    assert_eq!(filtered.data.len(), 1);
+    assert_eq!(filtered.data[0]["id"], "3");
+    let chunk = db
+        .get_table_data_chunk(
+            schema.into(),
+            "paw_one".into(),
+            1,
+            2,
+            None,
+            None,
+            Some("txt IS NULL OR id IN (3,4)".into()),
+            Some("id DESC".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(chunk.total, None);
+    assert_eq!(chunk.data[0]["id"], "4");
+    assert_eq!(chunk.data[1]["id"], "3");
     assert!(query("INVALID SQL").await.is_err());
     assert!(query("SELECT txt FROM paw_one WHERE id=2")
         .await
