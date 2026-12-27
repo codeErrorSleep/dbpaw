@@ -169,9 +169,10 @@ async fn exercise(
     .await
     .unwrap();
     assert_eq!(write.row_count, 2);
-    query("CREATE TABLE child(pid BIGINT, FOREIGN KEY (pid) REFERENCES paw_one(id))")
+    query("CREATE TABLE child(pid BIGINT, CONSTRAINT fk_child FOREIGN KEY (pid) REFERENCES paw_one(id) ON DELETE CASCADE)")
         .await
         .unwrap();
+    query("CREATE INDEX idx_child ON child(pid)").await.unwrap();
     let tables = db.list_tables(Some(schema.into())).await.unwrap();
     assert!(tables.iter().any(|t| t.name == "paw_one"));
     let meta = db
@@ -200,6 +201,29 @@ async fn exercise(
         .await
         .unwrap();
     assert_eq!(child.foreign_keys[0].referenced_table, "paw_one");
+    assert_eq!(child.foreign_keys[0].on_delete.as_deref(), Some("CASCADE"));
+    assert!(child
+        .indexes
+        .iter()
+        .any(|idx| idx.name == "idx_child" && idx.index_type.is_some()));
+    assert!(
+        meta.columns[1].r#type.contains("(40)"),
+        "{:?}",
+        meta.columns
+    );
+    let ddl = db
+        .get_table_ddl(schema.into(), "child".into())
+        .await
+        .unwrap();
+    assert!(
+        ddl.contains("fk_child") && ddl.contains("ON DELETE CASCADE") && ddl.contains("idx_child"),
+        "{ddl}"
+    );
+    assert_eq!(
+        ddl.contains("JDBC metadata preview"),
+        !schema.is_empty(),
+        "{ddl}"
+    );
     let page = db
         .get_table_data(
             schema.into(),
@@ -217,6 +241,42 @@ async fn exercise(
     assert_eq!(page.total, Some(2));
     assert_eq!(page.data[0]["id"], "9007199254740993");
     assert_eq!(page.data[0]["txt"], "你好");
+    query("INSERT INTO paw_one VALUES(3,'same'),(4,'same'),(5,'other')")
+        .await
+        .unwrap();
+    let filtered = db
+        .get_table_data(
+            schema.into(),
+            "paw_one".into(),
+            2,
+            1,
+            Some("id".into()),
+            Some("asc".into()),
+            Some("id BETWEEN 3 AND 5 AND txt LIKE 'sam%'".into()),
+            Some("\"txt\" ASC, id DESC".into()),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.total, Some(2));
+    assert_eq!(filtered.data.len(), 1);
+    assert_eq!(filtered.data[0]["id"], "3");
+    let chunk = db
+        .get_table_data_chunk(
+            schema.into(),
+            "paw_one".into(),
+            1,
+            2,
+            None,
+            None,
+            Some("txt IS NULL OR id IN (3,4)".into()),
+            Some("id DESC".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(chunk.total, None);
+    assert_eq!(chunk.data[0]["id"], "4");
+    assert_eq!(chunk.data[1]["id"], "3");
     assert!(query("INVALID SQL").await.is_err());
     assert!(query("SELECT txt FROM paw_one WHERE id=2")
         .await

@@ -15,14 +15,6 @@ import {
 } from "@/components/ui/table";
 import { errorMessage } from "@/lib/errors";
 
-function extractCreateTableStatement(ddl: string): string {
-  const trimmed = ddl.trim();
-  if (!trimmed) return "";
-
-  const match = trimmed.match(/create\s+table\b[\s\S]*?;/i);
-  return (match?.[0] ?? trimmed).trim();
-}
-
 interface CopyButtonProps {
   text: string | null;
 }
@@ -112,7 +104,7 @@ export function TableMetadataView({
       .getTableDDL(connectionId, database, schema, table)
       .then((res) => {
         if (cancelled) return;
-        setDdl(extractCreateTableStatement(res));
+        setDdl(res.trim());
       })
       .catch((e) => {
         if (cancelled) return;

@@ -7,7 +7,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 
 fn quote_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('\"', "\"\""))
+    super::DIALECT.quote_identifier(ident)
 }
 
 pub(crate) fn sqlite_schema_name(schema: &str) -> String {
@@ -40,13 +40,8 @@ pub(crate) fn pragma_table_info_sql(schema: &str, table: &str) -> String {
 }
 
 pub(crate) fn sqlite_table_ref(schema: &str, table: &str) -> String {
-    let table_quoted = quote_ident(table);
-    let schema_name = sqlite_schema_name(schema);
-    if schema_name == "main" {
-        table_quoted
-    } else {
-        format!("{}.{}", quote_ident(&schema_name), table_quoted)
-    }
+    let schema = sqlite_schema_name(schema);
+    super::DIALECT.qualified_table((schema != "main").then_some(schema.as_str()), table)
 }
 
 pub struct SqliteMetadata {

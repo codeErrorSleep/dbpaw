@@ -34,8 +34,14 @@ fn table_type_from_engine(engine: Option<&str>) -> &'static str {
     }
 }
 
+const DIALECT: crate::sql::dialect::SqlDialect = crate::sql::dialect::SqlDialect::ClickHouse;
+
 #[async_trait]
 impl DatabaseDriver for ClickHouseDriver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        DIALECT
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::QUERY_WITH_ID
     }

@@ -6,6 +6,7 @@ use super::helpers::{
 use crate::db::drivers::DriverResult;
 use crate::error::AppError;
 use crate::models::{QueryColumn, QueryResult, SingleResultSet, TableDataResponse};
+use crate::sql::dialect::PageWindow;
 
 #[derive(Debug)]
 pub struct DuckdbQuery {
@@ -30,7 +31,7 @@ impl DuckdbQuery {
                 let start = std::time::Instant::now();
                 let safe_page = if page < 1 { 1 } else { page };
                 let safe_limit = if limit < 1 { 100 } else { limit };
-                let offset = (safe_page - 1) * safe_limit;
+                let window = PageWindow::new(safe_page, safe_limit)?;
                 let table_ref = duckdb_table_ref(&schema, &table);
 
                 let filter = filter.map(|f| super::super::normalize_quotes(&f));
@@ -73,8 +74,8 @@ impl DuckdbQuery {
                 };
 
                 let query = format!(
-                    "SELECT * FROM {}{}{} LIMIT {} OFFSET {}",
-                    table_ref, where_clause, order_clause, safe_limit, offset
+                    "SELECT * FROM {table_ref}{where_clause}{order_clause} {}",
+                    super::DIALECT.page_clause(window, !order_clause.is_empty())?
                 );
                 let mut stmt = conn
                     .prepare(&query)

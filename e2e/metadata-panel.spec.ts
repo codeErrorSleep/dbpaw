@@ -111,6 +111,7 @@ test.describe("Metadata Panel", () => {
     await expect(page.locator("code")).toContainText("CREATE TABLE");
     await expect(page.locator("code")).toContainText("public.users");
 
+    await expect(page.locator("code")).toContainText("CREATE INDEX users_username_idx");
     runtimeErrors.assertClean("DDL 区域显示建表语句");
   });
 

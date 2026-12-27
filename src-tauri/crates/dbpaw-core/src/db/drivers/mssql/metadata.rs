@@ -51,7 +51,7 @@ pub(crate) fn quote_ident(ident: &str) -> DriverResult<String> {
     if trimmed.chars().any(|c| c == '\0') {
         return Err(validation_error("identifier contains null byte"));
     }
-    Ok(format!("[{}]", trimmed.replace(']', "]]")))
+    Ok(super::DIALECT.quote_identifier(trimmed))
 }
 
 pub(crate) fn table_ref(schema: &str, table: &str) -> DriverResult<String> {

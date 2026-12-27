@@ -334,6 +334,7 @@ describe("quoteIdentifierForDriver", () => {
     expect(quoteIdentifierForDriver("mysql", "users")).toBe("`users`");
     expect(quoteIdentifierForDriver("clickhouse", "users")).toBe("`users`");
     expect(quoteIdentifierForDriver("mssql", "tab]le")).toBe("[tab]]le]");
+    expect(quoteIdentifierForDriver("jdbc", 'a"b')).toBe('"a""b"');
     expect(quoteIdentifierForDriver("postgres", "users")).toBe('"users"');
   });
 });

@@ -1,5 +1,7 @@
 mod cache;
 mod cancellation;
+mod ddl;
+mod dialect;
 #[cfg(test)]
 mod docker_tests;
 mod downloads;
@@ -38,6 +40,7 @@ pub struct Profile {
 }
 
 pub struct JdbcDriver {
+    dialect: crate::sql::dialect::SqlDialect,
     child: Mutex<Option<Child>>,
     queries: cancellation::Queries,
     tunnel: Mutex<Option<crate::network::NetworkTunnel>>,
@@ -96,6 +99,7 @@ impl JdbcDriver {
                 conn_failed_error(&"Cannot launch Java. Install Java 17+ in the driver manager")
             })?;
         let driver = Self {
+            dialect: profile.sql_dialect(),
             child: Mutex::new(Some(child)),
             queries: Default::default(),
             tunnel: Mutex::new(tunnel),
@@ -221,6 +225,10 @@ impl JdbcDriver {
 
 #[async_trait]
 impl DatabaseDriver for JdbcDriver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        self.dialect
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::QUERY_WITH_ID
     }
@@ -282,10 +290,14 @@ impl DatabaseDriver for JdbcDriver {
     ) -> DriverResult<TableMetadata> {
         self.call(&["metadata", &schema, &table]).await
     }
-    async fn get_table_ddl(&self, _schema: String, _table: String) -> DriverResult<String> {
-        Err(AppError::unsupported(
-            "Generic JDBC cannot reconstruct vendor DDL",
-        ))
+    async fn get_table_ddl(&self, schema: String, table: String) -> DriverResult<String> {
+        let mode = if self.dialect == crate::sql::dialect::SqlDialect::MySql {
+            "mysql"
+        } else {
+            "metadata"
+        };
+        let definition: ddl::Definition = self.call(&["definition", &schema, &table, mode]).await?;
+        definition.render(&schema, &table, self.dialect)
     }
     async fn get_table_data(
         &self,
@@ -304,14 +316,50 @@ impl DatabaseDriver for JdbcDriver {
                 "Invalid JDBC page or limit (1..10000)",
             ));
         }
-        if [filter, order_by]
-            .iter()
-            .flatten()
-            .any(|s| !s.trim().is_empty())
-        {
-            return Err(AppError::unsupported(
-                "Use the SQL editor for JDBC filters or custom ordering",
-            ));
+        use crate::sql::{
+            dialect::{PageWindow, SqlDialect},
+            table_query::{filter as parse_filter, ordering, Part},
+        };
+        let window = PageWindow::new(page, limit)?;
+        let conditions = parse_filter(filter.as_deref().unwrap_or(""))?;
+        let sorts = ordering(
+            order_by.as_deref().unwrap_or(""),
+            sort_column.as_deref().unwrap_or(""),
+            sort_direction.as_deref().unwrap_or(""),
+        )?;
+        // The agent appends missing primary keys and falls back to the cursor
+        // if the server version or mandatory SQL Server ordering is unavailable.
+        let clause = match self.dialect.page_clause(window, true) {
+            Ok(sql) => sql,
+            Err(AppError::Unsupported { .. }) => String::new(),
+            Err(err) => return Err(err),
+        };
+        let min_version = match self.dialect {
+            SqlDialect::SqlServer => 11,
+            SqlDialect::Oracle => 12,
+            _ => 0,
+        };
+        let mut fields = vec![
+            "page".into(),
+            schema,
+            table,
+            window.offset().to_string(),
+            limit.to_string(),
+            include_total.to_string(),
+            clause,
+            min_version.to_string(),
+            (self.dialect == SqlDialect::SqlServer).to_string(),
+        ];
+        for part in conditions {
+            let (kind, text) = match part {
+                Part::Sql(s) => ("sql", s.to_owned()),
+                Part::Column(s) => ("column", s),
+                Part::Parameter(s) => ("value", s),
+            };
+            fields.extend([kind.to_owned(), text]);
+        }
+        for (name, desc) in sorts {
+            fields.extend([if desc { "desc" } else { "asc" }.to_owned(), name]);
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -320,18 +368,8 @@ impl DatabaseDriver for JdbcDriver {
             total: Option<i64>,
             time_taken_ms: i64,
         }
-        let result: Page = self
-            .call(&[
-                "page",
-                &schema,
-                &table,
-                &page.to_string(),
-                &limit.to_string(),
-                sort_column.as_deref().unwrap_or(""),
-                sort_direction.as_deref().unwrap_or(""),
-                &include_total.to_string(),
-            ])
-            .await?;
+        let args: Vec<_> = fields.iter().map(String::as_str).collect();
+        let result: Page = self.call(&args).await?;
         Ok(TableDataResponse {
             data: result.data,
             total: result.total,
@@ -437,6 +475,174 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "Requires Java 17+ and H2_JAR"]
+    async fn jdbc_h2_grid_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = std::fs::canonicalize(std::env::var("H2_JAR").unwrap()).unwrap();
+        let profile =
+            serde_json::json!({"url":"jdbc:h2:mem:grid","class":"org.h2.Driver","jars":[jar]});
+        std::fs::write(dir.path().join("grid.json"), profile.to_string()).unwrap();
+        let mut db = JdbcDriver::open(&form("grid"), dir.path()).await.unwrap();
+        for sql in [
+            "SET QUERY_STATISTICS TRUE",
+            "CREATE TABLE t(id INT PRIMARY KEY, \"a,b\" INT, txt VARCHAR(80))",
+            "INSERT INTO t VALUES (1,2,'O''Reilly'),(2,2,'O''Reilly'),(3,1,NULL),(4,1,'other')",
+        ] {
+            db.execute_query(sql.into()).await.unwrap();
+        }
+        let page = db
+            .get_table_data(
+                "PUBLIC".into(),
+                "T".into(),
+                2,
+                1,
+                None,
+                None,
+                Some("(txt = 'O''Reilly' OR txt IS NULL) AND id > 0".into()),
+                Some("\"a,b\" DESC".into()),
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.total, Some(3));
+        assert_eq!(page.data[0]["ID"], 2);
+        let plans = db
+            .execute_query("SELECT SQL_STATEMENT FROM INFORMATION_SCHEMA.QUERY_STATISTICS".into())
+            .await
+            .unwrap();
+        assert!(plans.data.iter().any(|r| r["SQL_STATEMENT"]
+            .as_str()
+            .is_some_and(|q| q.contains("\"TXT\" = ?")
+                && q.ends_with("ORDER BY \"a,b\" DESC, \"ID\" ASC LIMIT 1 OFFSET 1"))));
+        let empty = db
+            .get_table_data(
+                "PUBLIC".into(),
+                "T".into(),
+                1,
+                10,
+                None,
+                None,
+                Some("txt = 'x'' OR 1=1 --'".into()),
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(empty.total, Some(0));
+        assert!(empty.data.is_empty());
+        assert!(db
+            .get_table_data_chunk(
+                "PUBLIC".into(),
+                "T".into(),
+                1,
+                1,
+                None,
+                None,
+                None,
+                Some("missing ASC".into())
+            )
+            .await
+            .is_err());
+        db.dialect = crate::sql::dialect::SqlDialect::Generic;
+        let fallback = db
+            .get_table_data_chunk(
+                "PUBLIC".into(),
+                "T".into(),
+                2,
+                1,
+                None,
+                None,
+                Some("id > 1".into()),
+                Some("id ASC".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fallback.data[0]["ID"], 3);
+        assert_eq!(fallback.total, None);
+        let beyond = db
+            .get_table_data(
+                "PUBLIC".into(),
+                "T".into(),
+                10,
+                2,
+                None,
+                None,
+                None,
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        assert!(beyond.data.is_empty());
+        assert_eq!(beyond.total, Some(4));
+        db.close().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires Java 17+ and H2_JAR"]
+    async fn jdbc_h2_metadata_ddl() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = std::fs::canonicalize(std::env::var("H2_JAR").unwrap()).unwrap();
+        let profile =
+            serde_json::json!({"url":"jdbc:h2:mem:ddl","class":"org.h2.Driver","jars":[jar]});
+        std::fs::write(dir.path().join("ddl.json"), profile.to_string()).unwrap();
+        let db = JdbcDriver::open(&form("ddl"), dir.path()).await.unwrap();
+        for sql in [
+            "CREATE TABLE parent(a INT, b INT, PRIMARY KEY(b,a))",
+            "CREATE TABLE c_one(x INT, y INT, price DECIMAL(10,2) DEFAULT 0, CONSTRAINT fk_pair FOREIGN KEY (y,x) REFERENCES parent(b,a) ON DELETE CASCADE ON UPDATE SET NULL)",
+            "CREATE UNIQUE INDEX idx_pair ON c_one(price,x)",
+            "COMMENT ON COLUMN c_one.price IS 'O''Reilly; 中文'",
+            "CREATE TABLE cxone(other INT)",
+            "CREATE SCHEMA other",
+            "CREATE TABLE other.c_one(other INT PRIMARY KEY)",
+            "CREATE VIEW v AS SELECT * FROM c_one",
+        ] {
+            db.execute_query(sql.into()).await.unwrap();
+        }
+        let metadata = db
+            .get_table_metadata("PUBLIC".into(), "C_ONE".into())
+            .await
+            .unwrap();
+        assert_eq!(metadata.columns.len(), 3);
+        assert_eq!(
+            metadata.columns[2].comment.as_deref(),
+            Some("O'Reilly; 中文")
+        );
+        assert_eq!(metadata.foreign_keys.len(), 2);
+        assert_eq!(
+            metadata.foreign_keys[0].on_update.as_deref(),
+            Some("SET NULL")
+        );
+        let ddl = db
+            .get_table_ddl("PUBLIC".into(), "C_ONE".into())
+            .await
+            .unwrap();
+        for fragment in [
+            r#""PRICE" DECIMAL(10,2) DEFAULT 0"#,
+            r#"CONSTRAINT "FK_PAIR" FOREIGN KEY ("Y", "X") REFERENCES "PUBLIC"."PARENT" ("B", "A") ON DELETE CASCADE ON UPDATE SET NULL"#,
+            r#"CREATE UNIQUE INDEX "IDX_PAIR" ON "PUBLIC"."C_ONE" ("PRICE", "X")"#,
+            r#"COMMENT ON COLUMN "PUBLIC"."C_ONE"."PRICE" IS 'O''Reilly; 中文'"#,
+        ] {
+            assert!(ddl.contains(fragment), "{ddl}");
+        }
+        let parent = db
+            .get_table_ddl("PUBLIC".into(), "PARENT".into())
+            .await
+            .unwrap();
+        assert!(parent.contains(r#"PRIMARY KEY ("B", "A")"#));
+        assert!(!parent.contains("CREATE UNIQUE INDEX"));
+        assert!(matches!(
+            db.get_table_ddl("PUBLIC".into(), "V".into()).await,
+            Err(AppError::Unsupported { .. })
+        ));
+        assert!(db
+            .get_table_ddl("PUBLIC".into(), "MISSING".into())
+            .await
+            .is_err());
+        db.close().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires Java 17+ and H2_JAR"]
     async fn jdbc_h2_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let jar = std::fs::canonicalize(std::env::var("H2_JAR").unwrap()).unwrap();
@@ -505,6 +711,7 @@ mod tests {
         let ordering = db.execute_query("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME='DEFAULT_NULL_ORDERING'".into()).await.unwrap();
         assert_eq!(ordering.data[0]["SETTING_VALUE"], "HIGH");
         assert!(!db.can_replay_after_disconnect());
+        assert_eq!(db.sql_dialect(), crate::sql::dialect::SqlDialect::H2);
         assert_eq!(db.list_databases().await.unwrap(), ["PAW"]);
         assert!(db
             .list_schemas()

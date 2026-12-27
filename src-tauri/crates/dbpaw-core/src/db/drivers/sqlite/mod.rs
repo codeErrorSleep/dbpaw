@@ -32,8 +32,14 @@ impl SqliteDriver {
     }
 }
 
+const DIALECT: crate::sql::dialect::SqlDialect = crate::sql::dialect::SqlDialect::Sqlite;
+
 #[async_trait]
 impl DatabaseDriver for SqliteDriver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        DIALECT
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::FOREIGN_KEYS
     }

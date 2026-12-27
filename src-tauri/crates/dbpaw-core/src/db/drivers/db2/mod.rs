@@ -38,8 +38,14 @@ impl Db2Driver {
     }
 }
 
+const DIALECT: crate::sql::dialect::SqlDialect = crate::sql::dialect::SqlDialect::Db2;
+
 #[async_trait]
 impl DatabaseDriver for Db2Driver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        DIALECT
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::ROUTINES
             | DriverCapabilities::SEQUENCES

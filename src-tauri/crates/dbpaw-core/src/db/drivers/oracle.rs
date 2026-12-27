@@ -8,6 +8,7 @@ use crate::models::{
     QueryResult, SchemaForeignKey, SchemaOverview, SequenceInfo, SingleResultSet,
     TableDataResponse, TableInfo, TableMetadata, TableSchema, TableStructure, TypeInfo,
 };
+use crate::sql::dialect::PageWindow;
 use async_trait::async_trait;
 use std::collections::HashMap;
 
@@ -32,7 +33,7 @@ fn build_connect_string(cfg: &OracleConfig) -> String {
 
 /// Oracle uses double-quote identifiers. Upper-case is the Oracle default.
 fn quote_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('"', "\"\""))
+    DIALECT.quote_identifier(ident)
 }
 
 fn escape_literal(value: &str) -> String {
@@ -159,8 +160,14 @@ impl OracleDriver {
     }
 }
 
+const DIALECT: crate::sql::dialect::SqlDialect = crate::sql::dialect::SqlDialect::Oracle;
+
 #[async_trait]
 impl DatabaseDriver for OracleDriver {
+    fn sql_dialect(&self) -> crate::sql::dialect::SqlDialect {
+        DIALECT
+    }
+
     fn capabilities(&self) -> DriverCapabilities {
         DriverCapabilities::SEQUENCES
             | DriverCapabilities::TYPES
@@ -524,16 +531,13 @@ impl DatabaseDriver for OracleDriver {
         let start = std::time::Instant::now();
         let safe_page = if page < 1 { 1 } else { page };
         let safe_limit = if limit < 1 { 100 } else { limit };
-        let offset = (safe_page - 1) * safe_limit;
+        let window = PageWindow::new(safe_page, safe_limit)?;
 
         let filter = filter.map(|f| super::normalize_quotes(&f));
         let order_by = order_by.map(|f| super::normalize_quotes(&f));
 
-        let table_ref = format!(
-            "{}.{}",
-            quote_ident(&schema.to_uppercase()),
-            quote_ident(&table.to_uppercase())
-        );
+        let table_ref =
+            DIALECT.qualified_table(Some(&schema.to_uppercase()), &table.to_uppercase());
 
         let where_clause = match &filter {
             Some(f) if !f.trim().is_empty() => format!(" WHERE {}", f.trim()),
@@ -575,8 +579,8 @@ impl DatabaseDriver for OracleDriver {
 
             // Paginated data (Oracle 12c+ OFFSET/FETCH)
             let data_sql = format!(
-                "SELECT * FROM {}{}{} OFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
-                table_ref, where_clause, order_clause, offset, safe_limit
+                "SELECT * FROM {table_ref}{where_clause}{order_clause} {}",
+                DIALECT.page_clause(window, !order_clause.is_empty())?
             );
             let rows = conn
                 .query(&data_sql, &[] as &[&dyn oracle::sql_type::ToSql])

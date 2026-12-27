@@ -32,19 +32,7 @@ fn option(key: &str) -> bool {
 }
 
 fn endpoint(profile: &Profile) -> Result<(&str, &str, u16, &str), AppError> {
-    let prefix = match profile.class.as_str() {
-        "org.postgresql.Driver" => "jdbc:postgresql://",
-        "com.mysql.cj.jdbc.Driver" => "jdbc:mysql://",
-        "org.mariadb.jdbc.Driver" => "jdbc:mariadb://",
-        "oracle.jdbc.OracleDriver" => "jdbc:oracle:thin:@//",
-        "com.microsoft.sqlserver.jdbc.SQLServerDriver" => "jdbc:sqlserver://",
-        "com.ibm.db2.jcc.DB2Driver" => "jdbc:db2://",
-        "dm.jdbc.driver.DmDriver" => "jdbc:dm://",
-        "com.kingbase8.Driver" => "jdbc:kingbase8://",
-        "com.oceanbase.jdbc.Driver" => "jdbc:oceanbase://",
-        "org.opengauss.Driver" => "jdbc:opengauss://",
-        _ => return Err(unsupported()),
-    };
+    let (_, prefix) = profile.network_dialect().ok_or_else(unsupported)?;
     let rest = profile.url.strip_prefix(prefix).ok_or_else(unsupported)?;
     let (addr, suffix) = rest.split_at(rest.find(['/', '?', ';']).unwrap_or(rest.len()));
     let (host, port) = addr.rsplit_once(':').ok_or_else(unsupported)?;

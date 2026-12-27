@@ -1,7 +1,8 @@
-use super::super::{DriverResult, conn_failed_error};
+use super::super::{conn_failed_error, DriverResult};
 use super::connection::Db2Config;
 use crate::error::AppError;
 use crate::models::TableDataResponse;
+use crate::sql::dialect::PageWindow;
 use odbc_api::{ConnectionOptions, Cursor, ResultSetMetadata};
 
 pub struct Db2TableData {
@@ -9,7 +10,7 @@ pub struct Db2TableData {
 }
 
 fn quote_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('"', "\"\""))
+    super::DIALECT.quote_identifier(ident)
 }
 
 fn odbc_value_to_json(row: &mut odbc_api::CursorRow<'_>, col_idx: u16) -> serde_json::Value {
@@ -98,12 +99,12 @@ impl Db2TableData {
         let start = std::time::Instant::now();
         let safe_page = if page < 1 { 1 } else { page };
         let safe_limit = if limit < 1 { 100 } else { limit };
-        let offset = (safe_page - 1) * safe_limit;
+        let window = PageWindow::new(safe_page, safe_limit)?;
 
         let filter = filter.map(|f| super::super::normalize_quotes(&f));
         let order_by = order_by.map(|f| super::super::normalize_quotes(&f));
 
-        let table_ref = format!("{}.{}", quote_ident(&schema), quote_ident(&table));
+        let table_ref = super::DIALECT.qualified_table(Some(&schema), &table);
 
         let where_clause = match &filter {
             Some(f) if !f.trim().is_empty() => format!(" WHERE {}", f.trim()),
@@ -146,8 +147,8 @@ impl Db2TableData {
             };
 
             let data_sql = format!(
-                "SELECT * FROM {}{}{} OFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
-                table_ref, where_clause, order_clause, offset, safe_limit
+                "SELECT * FROM {table_ref}{where_clause}{order_clause} {}",
+                super::DIALECT.page_clause(window, !order_clause.is_empty())?
             );
             let data_cursor = conn
                 .execute(&data_sql, ())

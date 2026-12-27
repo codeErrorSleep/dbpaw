@@ -3,7 +3,7 @@ use crate::error::AppError;
 use serde_json::Value;
 
 pub fn quote_ident(ident: &str) -> String {
-    format!("`{}`", ident.replace('`', "``"))
+    super::DIALECT.quote_identifier(ident)
 }
 
 pub fn quote_literal(value: &str) -> String {
@@ -12,11 +12,7 @@ pub fn quote_literal(value: &str) -> String {
 
 pub fn table_ref(schema: &str, table: &str) -> String {
     let schema = schema.trim();
-    if schema.is_empty() {
-        quote_ident(table)
-    } else {
-        format!("{}.{}", quote_ident(schema), quote_ident(table))
-    }
+    super::DIALECT.qualified_table((!schema.is_empty()).then_some(schema), table)
 }
 
 pub fn trim_trailing_semicolon(sql: &str) -> &str {

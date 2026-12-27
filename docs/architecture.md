@@ -53,6 +53,17 @@ DbPaw separates frontend (React/TypeScript) from backend (Rust) with communicati
 - SSH tunneling: Transparent port forwarding for remote database access
 - Error messages: Use `conn_failed_error()` to provide context-aware hints (TLS issues, auth failures, network problems)
 
+## SQL dialects
+
+Use `DatabaseDriver::sql_dialect()` for an open connection. The [SQL dialect module](../src-tauri/crates/dbpaw-core/src/sql/dialect.rs) lives in `dbpaw-core`. Native SQL drivers share a dialect constant with their query helpers. For a JDBC profile, the [JDBC mapping](../src-tauri/crates/dbpaw-core/src/db/drivers/jdbc/dialect.rs) checks both the Java driver class and URL prefix. An unknown or mismatched pair yields `Generic`. For JDBC grid reads, [table_query](../src-tauri/crates/dbpaw-core/src/sql/table_query.rs) parses filters and sorting into fixed operators, column references, literal parameters and sort keys. The agent resolves and quotes names using JDBC metadata and binds the same predicates for the page and optional count. Explicit order keys take precedence over the grid header. For native pagination the agent appends missing primary key columns as tie-breakers.
+
+JDBC uses the dialect's page suffix when available. The agent checks server versions for Oracle and SQL Server and requires an order for SQL Server. When these checks fail or the dialect has no suffix, it skips rows with the cursor. Apply the offset exactly once.
+
+- Pass individual names to `quote_identifier` or `qualified_table`. The driver validates names and chooses the schema first. Use `None` to omit the schema. Dots inside a name stay inside the quotes.
+- Construct `PageWindow::new(page, limit)` after applying driver defaults. It checks the one-based page and guards against offset overflow. Bind the numeric values when the driver supports placeholders. For generated SQL with literal limits, `page_clause` returns the suffix without a leading space.
+- SQL Server keeps its native TOP and ROW_NUMBER path. Its OFFSET/FETCH syntax requires ordering. Generic, Dameng, Kingbase and OceanBase do not generate a pagination suffix until compatibility is established. Do not treat dialect detection alone as evidence of server capabilities.
+- Keep user SQL in the existing splitter and query guard. Dialect functions only build fragments from structured inputs.
+
 ## Common Frontend-Backend Communication Pattern
 
 ```typescript

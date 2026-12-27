@@ -17,7 +17,7 @@ fn escape_literal(value: &str) -> String {
 }
 
 fn quote_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('"', "\"\""))
+    super::DIALECT.quote_identifier(ident)
 }
 
 fn odbc_value_to_json(row: &mut odbc_api::CursorRow<'_>, col_idx: u16) -> serde_json::Value {

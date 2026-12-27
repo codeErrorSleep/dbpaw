@@ -1,3 +1,4 @@
+use super::quote_mysql_ident;
 use crate::error::AppError;
 use crate::models::{QueryColumn, QueryResult, SingleResultSet};
 use rust_decimal::Decimal;
@@ -63,10 +64,6 @@ fn decode_mysql_optional_text_cell(
     Err(query_error(format!(
         "Failed to decode MySQL optional text column at index {idx}"
     )))
-}
-
-fn quote_mysql_ident(ident: &str) -> String {
-    format!("`{}`", ident.replace('`', "``"))
 }
 
 fn quote_mysql_json_key(key: &str) -> String {
