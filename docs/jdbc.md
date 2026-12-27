@@ -9,14 +9,42 @@ DbPaw 桌面端可以使用本机的 JDBC 驱动。原生驱动不需要 Java。
 3. 如果缺少 Java 17+ 或对应版本的驱动，点击“一键安装缺失组件”。DbPaw 只安装缺少的组件。驱动按 Maven 坐标匹配，并通过本地校验记录核对文件。旧缓存首次使用可能需要联网核验。
 4. 点击“测试”验证连接，或点击“连接”保存。测试结束后自动移除临时配置。每个新连接使用独立的配置名，后续可在编辑连接时打开驱动管理中心调整 URL。
 
-如需使用本地 JAR、自定义连接属性或其他驱动，请选择通用 JDBC 入口。
+如需使用本地 JAR 或其他驱动，请选择通用 JDBC 入口。
+
+### 国产数据库预设
+
+| 预设 | 初始 URL | 驱动坐标 |
+|---|---|---|
+| 达梦 | `jdbc:dm://localhost:5236` | `com.dameng:DmJdbcDriver8:8.1.5.45` |
+| 人大金仓 | `jdbc:kingbase8://localhost:54321/test` | `cn.com.kingbase:kingbase8:9.0.1` |
+| OceanBase | `jdbc:oceanbase://localhost:2881/test` | `com.oceanbase:oceanbase-client:2.4.19` |
+| openGauss | `jdbc:opengauss://localhost:5432/postgres` | `org.opengauss:opengauss-jdbc:7.0.0-og` |
+
+请按实际部署修改端口、数据库和登录账号。达梦的模式名可留空，填写后会生成 `?schema=模式名`。OceanBase 预设使用直连端口，经过代理时请改成对应的代理端口。openGauss 使用提供 `org.opengauss.Driver` 的 `-og` 包。
+
+## 高级连接属性
+
+在新建连接或驱动管理中心展开“JDBC 高级连接属性”。每行写一个 `key=value`，例如 PostgreSQL 的以下两项。
+
+```text
+ApplicationName=DbPaw
+connectTimeout=10
+```
+
+DbPaw 将这些值作为 Java Properties 传给驱动，保留第一个等号之后的内容。可配置最多 64 个属性，键名不区分大小写查重。各厂商支持的键和单位不同，同一项请只在 URL 或属性中设置一次。属性以明文写入本机配置。程序会拒绝常见凭据字段，请勿在属性里填写任何秘密，账号和密码使用连接表单。
+
+## 自定义 Maven 镜像
+
+展开“Maven 仓库”，输入可信的 HTTPS 仓库根地址，点击“应用镜像”。仓库需要允许匿名读取 JAR 和相应的 `.jar.sha1`。地址不能含账号、密码、查询参数或片段。校验文件来自同一个仓库，必须信任该仓库提供的可执行代码。
+
+镜像设置对本机新下载的 JDBC 驱动生效，保存在 `~/.dbpaw/jdbc/maven-repository.txt`。各镜像缓存分别位于 `~/.dbpaw/jdbc/mirrors/` 的独立子目录。切换镜像会重新检查所选预设，不会改写已保存的连接或删除文件。自定义镜像不可用时可点击“恢复 Maven Central”。JRE 下载源保持不变。
 
 ## 通过驱动管理中心连接
 
 1. 在桌面端选择“新建连接 → JDBC → 管理驱动”。
 2. 查看 Java 运行时。已有 Java 17+ 可直接使用。缺少运行时时点击“安装 JRE 21”，DbPaw 从 Adoptium 获取与系统和架构匹配的 Temurin 21，校验 SHA-256 后安装到 `~/.dbpaw/jdbc/temurin-21`。不会改写系统 Java 或环境变量。查找顺序为 DbPaw 托管目录、`JAVA_HOME/bin/java`、PATH。
-3. 选择“新建配置”，填写配置名，例如 `h2_dev`。可选 H2、PostgreSQL、MySQL、MariaDB、Oracle、SQL Server、IBM Db2 或自定义。按目标数据库修改 JDBC URL。首次体验可直接保留 H2 的内存库地址。
-4. 点击“下载并使用”。DbPaw 从 Maven Central 下载指定版本的单个 JAR，核对仓库 SHA-1 校验值并缓存到 `~/.dbpaw/jdbc/maven`。回到连接表单后输入用户名和密码，测试并保存。使用 H2 时可填写用户名 `sa`，密码留空。
+3. 选择“新建配置”，填写配置名，例如 `h2_dev`。可选 H2、PostgreSQL、MySQL、MariaDB、Oracle、SQL Server、IBM Db2、达梦、人大金仓、OceanBase、openGauss 或自定义。按目标数据库修改 JDBC URL。首次体验可直接保留 H2 的内存库地址。
+4. 点击“下载并使用”。DbPaw 默认从 Maven Central 下载指定版本的单个 JAR，核对仓库 SHA-1 校验值并缓存到 `~/.dbpaw/jdbc/maven`。回到连接表单后输入用户名和密码，测试并保存。使用 H2 时可填写用户名 `sa`，密码留空。
 5. 在同一个连接中逐条执行以下 SQL。刷新侧边栏，在 PUBLIC 下查看 DEMO 表。
 
 ```sql
@@ -27,9 +55,16 @@ SELECT * FROM demo;
 
 H2 内存库的数据只在该进程存活期间保留。测试连接会单独创建临时会话。关闭连接、空闲回收或退出应用都会释放对应会话。
 
+## 安装进度与重试
+
+新建连接和驱动管理中心会显示获取文件信息、下载、校验和解压进度。仓库未提供文件大小时显示已下载的 MiB。每次请求最多尝试三次，重试时会从头下载。Maven Central 的主地址是 `repo.maven.apache.org`，第二次尝试使用 `repo1.maven.org`。JRE 仍从 Adoptium 和 GitHub 下载。
+
+临时网络错误、传输中断和部分 HTTP 错误会触发重试。服务端明确要求等待、文件超出限制或校验失败时停止，请稍后手动重试。已通过本地校验的 JAR 在两个入口均可离线复用。此处的重试只适用于下载。
+
 ## 修改配置与离线使用
 
 - 可在“已有配置”中选择、修改和删除。保存修改会断开所有引用该配置的会话，请先完成事务。已有连接引用的配置不能删除。删除配置不会删除缓存。
+- “本地驱动缓存”列出 Maven 缓存里的版本、单个文件大小和总大小。选择版本后会填入坐标，点击“校验并添加”或“校验并使用”。选择版本不会更改驱动类和 URL，请确认与当前预设匹配。此列表不扫描外部 JAR，也不会自动删除文件。
 - Maven 坐标格式为 `group:artifact:version`。如需多个依赖，逐个输入并点击“下载 JAR”。不自动解析 POM 或传递依赖。更换版本前先从列表移除旧版。
 - 离线时可选择“添加本地 JAR”并使用已有 Java 17+。只加载自己信任的文件。驱动管理中心不会显示含常见明文密码参数的旧配置。
 - 旧版 JSON 配置继续可用。手动管理时可将下面的内容保存为 `~/.dbpaw/jdbc/h2.json`，并把对应的 JAR 放到同一目录。
@@ -74,14 +109,27 @@ H2 内存库的数据只在该进程存活期间保留。测试连接会单独�
 ```sh
 cargo check --manifest-path src-tauri/Cargo.toml -p dbpaw-core
 cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib
-H2_JAR=/path/to/h2-2.3.232.jar cargo test --manifest-path src-tauri/Cargo.toml -p dbpaw-core --lib jdbc_h2_roundtrip -- --ignored --test-threads=1
+IT_DB=jdbc-h2 H2_JAR=/path/to/h2-2.3.232.jar bun run test:integration
 ```
 
+
+H2 命令适用于 macOS 和 Linux。请提供可信的本地 JAR。脚本使用临时 HOME 和独立 SQLite 库，依次验证驱动、临时连接、保存连接、跨 catalog 视图共享会话和替换配置后的断开重连。测试结束后删除临时目录。无需 Docker。
+
+GitHub Actions 的 CI 支持手动选择 `h2` 或 `full`。前者下载并校验固定版本的 H2，后者额外验证托管 JRE 和下面的四库 Docker 流程。日常推送和拉取请求不会触发联网集成测试。
 
 以下测试会在临时目录联网下载 H2 与 Temurin 21，并用托管运行时执行查询。
 
 ```sh
-cargo test --manifest-path src-tauri/Cargo.toml -p dbpaw-core --lib managed_runtime_and_maven_roundtrip -- --ignored --test-threads=1
+cargo test --manifest-path src-tauri/Cargo.toml --locked --workspace --lib managed_runtime_and_maven_roundtrip -- --ignored --test-threads=1
+```
+
+### 镜像与厂商驱动验证
+
+下列命令使用临时目录。第一项通过自定义 HTTPS 仓库下载 H2 并验证缓存隔离。第二项下载四个国产数据库预设的实际 JAR，用 JDK 分别加载驱动并调用 `acceptsURL`，不连接数据库服务器。
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --locked --workspace --lib custom_mirror_roundtrip -- --ignored --test-threads=1
+cargo test --manifest-path src-tauri/Cargo.toml --locked --workspace --lib vendor_preset_urls -- --ignored --test-threads=1
 ```
 
 ### 四库 Docker 回归

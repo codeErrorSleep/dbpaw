@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { jdbcChoices, type JdbcPreset } from "@/lib/connection-form/jdbc";
+import { jdbcPresetLabel, jdbcChoices, type JdbcPreset } from "@/lib/connection-form/jdbc";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/components/ui/utils";
@@ -36,7 +36,7 @@ export function ConnectionTypeStep({
               onClick={() => onSelect("jdbc", p)}
               className="rounded-lg border px-2 py-2 text-sm font-medium transition-colors hover:border-primary/50 hover:bg-accent/30"
             >
-              {p.name + " · JDBC"}
+              {jdbcPresetLabel(p.name, t) + " · JDBC"}
             </button>
           ))}
         </div>

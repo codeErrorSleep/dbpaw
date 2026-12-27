@@ -1,20 +1,12 @@
 // Run through IT_DB=jdbc bun run test:integration. Never use a saved user connection.
+use super::preset_tests::preset;
 use super::{downloads, manager, ConnectionForm, DatabaseDriver, JdbcDriver, Profile};
-use serde::Deserialize;
 use std::{
     path::Path,
     process::Command,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
-
-#[derive(Deserialize)]
-struct Preset {
-    name: String,
-    driver: String,
-    coordinate: String,
-    url: String,
-}
 
 struct Container(String);
 
@@ -45,10 +37,10 @@ async fn exercise(
     assert_eq!(std::env::var("IT_DB").as_deref(), Ok("jdbc"));
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let presets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/lib/jdbc-presets.json");
-    let presets: Vec<Preset> = serde_json::from_slice(&std::fs::read(presets).unwrap()).unwrap();
-    let preset = presets.into_iter().find(|p| p.name == name).unwrap();
-    let jar = downloads::maven(root, &preset.coordinate).await.unwrap();
+    let preset = preset(name);
+    let jar = downloads::maven(root, &preset.coordinate, &|_| {})
+        .await
+        .unwrap();
     assert_eq!(
         downloads::cached(root, &preset.coordinate)
             .unwrap()
@@ -91,6 +83,7 @@ async fn exercise(
     let endpoint = format!("localhost:{port}");
     assert!(preset.url.contains(&endpoint));
     let mut profile = Profile {
+        properties: Default::default(),
         class: preset.driver,
         url: preset.url.replace(&endpoint, &binding),
         jars: vec![jar],

@@ -42,6 +42,30 @@
     "coordinate": "com.ibm.db2:jcc:11.5.9.0"
   },
   {
+    "name": "Dameng",
+    "driver": "dm.jdbc.driver.DmDriver",
+    "url": "jdbc:dm://localhost:5236",
+    "coordinate": "com.dameng:DmJdbcDriver8:8.1.5.45"
+  },
+  {
+    "name": "KingbaseES",
+    "driver": "com.kingbase8.Driver",
+    "url": "jdbc:kingbase8://localhost:54321/test",
+    "coordinate": "cn.com.kingbase:kingbase8:9.0.1"
+  },
+  {
+    "name": "OceanBase",
+    "driver": "com.oceanbase.jdbc.Driver",
+    "url": "jdbc:oceanbase://localhost:2881/test",
+    "coordinate": "com.oceanbase:oceanbase-client:2.4.19"
+  },
+  {
+    "name": "openGauss",
+    "driver": "org.opengauss.Driver",
+    "url": "jdbc:opengauss://localhost:5432/postgres",
+    "coordinate": "org.opengauss:opengauss-jdbc:7.0.0-og"
+  },
+  {
     "name": "custom",
     "driver": "",
     "url": "jdbc:",

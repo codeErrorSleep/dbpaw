@@ -1,13 +1,35 @@
+import {
+  central,
+  normalizeMirror,
+} from "@/lib/connection-form/jdbc-properties";
 import { COMMANDS } from "../commands";
-import type { JdbcInventory, JdbcProfile } from "../types/jdbc";
+import type {
+  JdbcInventory,
+  JdbcProfile,
+  JdbcProgressSink,
+} from "../types/jdbc";
 
-const jars = new Map<string, string>();
+const repositories = new Map<string, Map<string, string>>();
 const data: JdbcInventory = {
+  mirror: central,
   profiles: [],
+  cache: [],
   invalid: [],
   java: null,
   managed: false,
 };
+
+async function transfer(progress?: JdbcProgressSink) {
+  if (!progress) return;
+  progress.onmessage({
+    phase: "download",
+    attempt: 1,
+    received: 512,
+    total: 1024,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  progress.onmessage({ phase: "verify", attempt: 1, received: 0, total: null });
+}
 
 export function handleJdbc(
   cmd: string,
@@ -16,24 +38,48 @@ export function handleJdbc(
     profile?: JdbcProfile;
     replace?: boolean;
     coordinate?: string;
+    url?: string;
+    progress?: JdbcProgressSink;
   } = {},
 ) {
   const { id, profile, coordinate } = args;
+  const jars = repositories.get(data.mirror) ?? new Map<string, string>();
+  repositories.set(data.mirror, jars);
   switch (cmd) {
+    case COMMANDS.JDBC_SET_MIRROR: {
+      const url = normalizeMirror(args.url ?? "");
+      if (!url) return Promise.reject(new Error("Invalid mirror"));
+      data.mirror = url;
+      return Promise.resolve();
+    }
     case COMMANDS.JDBC_INVENTORY:
       return Promise.resolve({
         ...structuredClone(data),
+        cache: coordinate
+          ? []
+          : [...jars.keys()]
+              .sort()
+              .map((key) => ({ coordinate: key, bytes: 1048576 })),
         cachedJar: jars.get(coordinate ?? "") ?? null,
       });
     case COMMANDS.JDBC_INSTALL_RUNTIME:
-      data.java = "21.0.10";
-      data.managed = true;
-      return Promise.resolve();
+      return transfer(args.progress).then(() => {
+        data.java = "21.0.10";
+        data.managed = true;
+      });
     case COMMANDS.JDBC_DOWNLOAD: {
       if (!coordinate) return Promise.reject(new Error("Missing coordinate"));
-      const jar = "maven/" + coordinate.split(":").join("-") + ".jar";
-      jars.set(coordinate, jar);
-      return Promise.resolve(jar);
+      const jar =
+        (data.mirror === central
+          ? "maven/"
+          : "mirrors/" + encodeURIComponent(data.mirror) + "/") +
+        coordinate.split(":").join("-") +
+        ".jar";
+      if (jars.has(coordinate)) return Promise.resolve(jars.get(coordinate));
+      return transfer(args.progress).then(() => {
+        jars.set(coordinate, jar);
+        return jar;
+      });
     }
     case COMMANDS.JDBC_SAVE_PROFILE:
       if (!id || !profile) return Promise.reject(new Error("Invalid profile"));

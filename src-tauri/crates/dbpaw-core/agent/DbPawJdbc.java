@@ -89,6 +89,9 @@ class DbPawJdbc {
         var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
         String[] config = read(in);
         var props = new Properties();
+        for (int i = 4; i < config.length; i += 2) {
+            props.setProperty(config[i], config[i + 1]);
+        }
         if (!config[2].isEmpty()) props.put("user", config[2]);
         if (!config[3].isEmpty()) props.put("password", config[3]);
         try {

@@ -1,3 +1,9 @@
+import { jdbcPresetLabel } from "@/lib/connection-form/jdbc";
+import { JdbcProperties, JdbcMirror } from "./JdbcOptions";
+import {
+  central,
+  parseJdbcProperties,
+} from "@/lib/connection-form/jdbc-properties";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Coffee, Download, Settings2 } from "lucide-react";
@@ -14,6 +20,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/errors";
 import jdbcPresets from "@/lib/jdbc-presets.json";
+import { JdbcCachePicker } from "./JdbcCachePicker";
+import { JdbcProgressLabel } from "./JdbcProgressLabel";
+import type { JdbcProgress } from "@/services/types/jdbc";
 import { jdbcApi } from "@/services/api/jdbc";
 import { isTauri } from "@/services/platform";
 import type {
@@ -32,6 +41,9 @@ function draftFor(entry?: JdbcEntry, id = "") {
       jdbcPresets[jdbcPresets.length - 1])
     : jdbcPresets[0];
   return {
+    propertyText: Object.entries(entry?.profile.properties ?? {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join("\n"),
     editing: entry?.id ?? "",
     id: entry?.id ?? id,
     preset: preset.name,
@@ -57,11 +69,21 @@ export function JdbcManager({
   const [visible, setVisible] = useState(false);
   const [draft, setDraft] = useState(() => draftFor());
   const [busy, setBusy] = useState("");
+  const [progress, setProgress] = useState<JdbcProgress>();
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [reload, setReload] = useState(0);
   const { id, profile, editing, coordinate } = draft;
+  const extra = parseJdbcProperties(draft.propertyText);
   const profiles = inventory?.profiles ?? [];
+  const cached = inventory?.cache.find(
+    (entry) => entry.coordinate === coordinate.trim(),
+  );
+  const saveLabel = !coordinate.trim()
+    ? "save"
+    : cached
+      ? "saveCached"
+      : "saveDownload";
   const validId = /^[a-zA-Z0-9_-]{1,80}$/.test(id);
   const update = (patch: Partial<JdbcProfile>) =>
     setDraft((prev) => ({ ...prev, profile: { ...prev.profile, ...patch } }));
@@ -92,6 +114,7 @@ export function JdbcManager({
   };
   const run = async (label: string, action: () => Promise<void>) => {
     setError("");
+    setProgress(undefined);
     setBusy(label);
     setConfirm(false);
     try {
@@ -111,14 +134,21 @@ export function JdbcManager({
     }));
     return jars;
   };
-  const download = async () => addJars([await api.download(coordinate.trim())]);
+  const download = async () =>
+    addJars([await api.download(coordinate.trim(), setProgress)]);
   const save = () =>
     run(coordinate.trim() ? "downloading" : "saving", async () => {
+      if (!extra) return;
       const jars = coordinate.trim() ? await download() : profile.jars;
       setBusy("saving");
       await api.save(
         id,
-        { class: profile.class.trim(), url: profile.url.trim(), jars },
+        {
+          ...extra,
+          class: profile.class.trim(),
+          url: profile.url.trim(),
+          jars,
+        },
         !!editing,
       );
       onChange(id);
@@ -218,7 +248,7 @@ export function JdbcManager({
                     loading={busy === "installing"}
                     onClick={() =>
                       run("installing", async () => {
-                        await api.install();
+                        await api.install(setProgress);
                         setInventory(await api.inventory());
                       })
                     }
@@ -263,6 +293,7 @@ export function JdbcManager({
                       )!;
                       setDraft({
                         ...draft,
+                        propertyText: "",
                         preset: p.name,
                         coordinate: p.coordinate,
                         profile: { class: p.driver, url: p.url, jars: [] },
@@ -272,7 +303,7 @@ export function JdbcManager({
                   >
                     {jdbcPresets.map((p) => (
                       <option key={p.name} value={p.name}>
-                        {p.name === "custom" ? text("custom") : p.name}
+                        {jdbcPresetLabel(p.name, t)}
                       </option>
                     ))}
                   </select>
@@ -312,7 +343,37 @@ export function JdbcManager({
                 </span>
               </div>
               <div className="grid min-w-0 gap-2 border-t pt-3">
-                <Label htmlFor="jdbc-coordinate">{text("coordinate")}</Label>
+                <JdbcProperties
+                  value={draft.propertyText}
+                  onChange={(propertyText) =>
+                    setDraft((prev) => ({ ...prev, propertyText }))
+                  }
+                />
+                <JdbcMirror
+                  key={inventory.mirror}
+                  current={inventory.mirror}
+                  disabled={!!busy}
+                  apply={(url) =>
+                    run("savingMirror", async () => {
+                      await api.setMirror(url);
+                      setInventory(await api.inventory());
+                    })
+                  }
+                />
+                <JdbcCachePicker
+                  cache={inventory.cache}
+                  selected={cached?.coordinate ?? ""}
+                  onSelect={(coordinate) =>
+                    setDraft((prev) => ({ ...prev, coordinate }))
+                  }
+                />
+                <Label htmlFor="jdbc-coordinate">
+                  {text(
+                    inventory.mirror === central
+                      ? "coordinate"
+                      : "mirrorCoordinate",
+                  )}
+                </Label>
                 <div className="flex flex-wrap gap-2">
                   <Input
                     className="min-w-40 flex-1 font-mono"
@@ -330,10 +391,11 @@ export function JdbcManager({
                     onClick={() =>
                       run("downloading", async () => {
                         await download();
+                        setInventory(await api.inventory());
                       })
                     }
                   >
-                    {text("download")}
+                    {text(cached ? "useCached" : "download")}
                   </Button>
                   {isTauri() && (
                     <Button
@@ -425,21 +487,26 @@ export function JdbcManager({
                     disabled={
                       !inventory.java ||
                       !validId ||
+                      !extra ||
                       !profile.class.trim() ||
                       !profile.url.startsWith("jdbc:") ||
                       (!profile.jars.length && !coordinate.trim())
                     }
                     onClick={save}
                   >
-                    {text(coordinate.trim() ? "saveDownload" : "save")}
+                    {text(saveLabel)}
                   </Button>
                 )}
               </div>
             </fieldset>
           )}
           {busy && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {text(busy)}
+            <p
+              role="status"
+              className="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-md border bg-background p-2 text-sm shadow-sm"
+            >
+              {text(busy)}{" "}
+              {busy !== "saving" && <JdbcProgressLabel progress={progress} />}
             </p>
           )}
           {error && (

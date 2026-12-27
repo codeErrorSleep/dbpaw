@@ -131,10 +131,12 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/build-macos-x86_64-unixodbc.sh "$UNIXODBC_PREFIX"
-          echo "UNIXODBC_PREFIX=$UNIXODBC_PREFIX" >> "$GITHUB_ENV"
-          echo "RUSTFLAGS=-L native=$UNIXODBC_PREFIX/lib" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=$UNIXODBC_PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_ALLOW_CROSS=1" >> "$GITHUB_ENV"
+          {
+            echo "UNIXODBC_PREFIX=$UNIXODBC_PREFIX"
+            echo "RUSTFLAGS=-L native=$UNIXODBC_PREFIX/lib"
+            echo "PKG_CONFIG_PATH=$UNIXODBC_PREFIX/lib/pkgconfig"
+            echo "PKG_CONFIG_ALLOW_CROSS=1"
+          } >> "$GITHUB_ENV"
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -152,7 +154,7 @@ jobs:
             ${{ runner.os }}-bun-
 
       - name: Install frontend dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Compile JDBC agent with Temurin
         uses: actions/setup-java@v4

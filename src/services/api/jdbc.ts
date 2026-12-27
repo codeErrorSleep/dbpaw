@@ -1,6 +1,8 @@
-import { invoke } from "./core";
+import { invoke, progressChannel } from "./core";
 import { COMMANDS } from "../commands";
-import type { JdbcProfile } from "../types/jdbc";
+import type { JdbcProfile, JdbcProgress } from "../types/jdbc";
+
+type Listener = (progress: JdbcProgress) => void;
 
 export const jdbcApi = {
   jdbc: {
@@ -9,8 +11,15 @@ export const jdbcApi = {
     save: (id: string, profile: JdbcProfile, replace: boolean) =>
       invoke(COMMANDS.JDBC_SAVE_PROFILE, { id, profile, replace }),
     remove: (id: string) => invoke(COMMANDS.JDBC_REMOVE_PROFILE, { id }),
-    download: (coordinate: string) =>
-      invoke(COMMANDS.JDBC_DOWNLOAD, { coordinate }),
-    install: () => invoke(COMMANDS.JDBC_INSTALL_RUNTIME, {}),
+    setMirror: (url: string) => invoke(COMMANDS.JDBC_SET_MIRROR, { url }),
+    download: (coordinate: string, listener?: Listener) =>
+      invoke(COMMANDS.JDBC_DOWNLOAD, {
+        coordinate,
+        progress: progressChannel(listener),
+      }),
+    install: (listener?: Listener) =>
+      invoke(COMMANDS.JDBC_INSTALL_RUNTIME, {
+        progress: progressChannel(listener),
+      }),
   },
 };

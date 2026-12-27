@@ -6,6 +6,8 @@ it never happens again.
 
 ## Rust / Cargo
 
+- Tauri injects `Channel<T>` as a command argument. Wrapping it in `Option` requires an unavailable Deserialize implementation. Pass a channel with a no-op listener when the caller does not need progress.
+
 - Check actual disk usage before estimating build-cache savings. Cargo package clean dry runs can list the same DuckDB paths twice. Deduplicate paths and account for hard links before reporting reclaimable space.
 
 - Compile the JDBC agent at build time with JDK 17+ and test it with the managed JRE. Launching a Java source file requires a compiler and fails on JRE-only installations.
@@ -49,7 +51,11 @@ it never happens again.
 
 ## Frontend / TypeScript
 
-- `src/services/api/core.ts` is the **only** file that calls `invoke()`. Never
+- Bind JDBC install approval to the displayed Maven repository. Clear the selected JAR before switching and refresh inventory only after the new setting is saved, so old cache checks cannot re-enable a stale driver.
+
+- Keep frontend helpers compatible with the configured TypeScript library target. Array.at is unavailable here even when the local Bun runtime supports it.
+
+- `src/services/api/core.ts` is the **only** file that imports `@tauri-apps/api/core`, including for progress channels. Never
   call `@tauri-apps/api/core` invoke directly from components or other services.
   Domain wrappers live in `src/services/api/{query,metadata,redis,...}.ts`.
 - `invoke()` in `src/services/api/core.ts` has a single typed overload
@@ -170,6 +176,9 @@ it never happens again.
   development iterations.
 
 ## Release / Packaging
+
+- The Astro site has its own Bun lockfile. Verify `bun run website:build` from a clean checkout without relying on root dependencies or an existing website/node_modules.
+- Rust cache targets are relative to the workspace root. Use `src-tauri -> target` for the default output directory in GitHub Actions.
 
 - Track GitHub release publication and third-party update-service synchronization separately. Verify the public `latest.json` and the updater endpoint in `src-tauri/tauri.conf.json`; an external service DNS failure must not be reported as a failed GitHub release or a successful service sync.
 - Intel macOS release dependencies must not bootstrap Homebrew under Rosetta:

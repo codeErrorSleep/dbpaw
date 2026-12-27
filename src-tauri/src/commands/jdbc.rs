@@ -1,6 +1,6 @@
 use crate::{error::AppError, state::AppState};
 use dbpaw_core::db::drivers::jdbc::{manager, Profile};
-use tauri::State;
+use tauri::{ipc::Channel, State};
 
 #[tauri::command]
 pub async fn jdbc_inventory(coordinate: Option<String>) -> Result<manager::Inventory, AppError> {
@@ -30,8 +30,17 @@ pub async fn jdbc_save_profile(
     profile: Profile,
     replace: bool,
 ) -> Result<(), AppError> {
-    let connections = references(&state, &id).await?;
-    manager::save(&id, profile, replace)?;
+    save_profile(&state, &id, profile, replace).await
+}
+
+async fn save_profile(
+    state: &AppState,
+    id: &str,
+    profile: Profile,
+    replace: bool,
+) -> Result<(), AppError> {
+    let connections = references(state, id).await?;
+    manager::save(id, profile, replace)?;
     for key in connections {
         state.pool_manager.remove_by_prefix(&key.to_string()).await;
     }
@@ -40,20 +49,42 @@ pub async fn jdbc_save_profile(
 
 #[tauri::command]
 pub async fn jdbc_remove_profile(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
-    if !references(&state, &id).await?.is_empty() {
+    remove_profile(&state, &id).await
+}
+
+async fn remove_profile(state: &AppState, id: &str) -> Result<(), AppError> {
+    if !references(state, id).await?.is_empty() {
         return Err(AppError::validation(
             "This JDBC profile is still used by saved connections",
         ));
     }
-    manager::remove(&id)
+    manager::remove(id)
+}
+
+fn reporter(channel: Channel<manager::Progress>) -> impl Fn(manager::Progress) {
+    move |progress| {
+        // Closing a dialog must not turn a verified installation into an error.
+        let _ = channel.send(progress);
+    }
 }
 
 #[tauri::command]
-pub async fn jdbc_download(coordinate: String) -> Result<String, AppError> {
-    manager::download(&coordinate).await
+pub fn jdbc_set_mirror(url: String) -> Result<(), AppError> {
+    manager::set_mirror(&url)
 }
 
 #[tauri::command]
-pub async fn jdbc_install_runtime() -> Result<(), AppError> {
-    manager::install().await
+pub async fn jdbc_download(
+    coordinate: String,
+    progress: Channel<manager::Progress>,
+) -> Result<String, AppError> {
+    manager::download(&coordinate, reporter(progress)).await
 }
+
+#[tauri::command]
+pub async fn jdbc_install_runtime(progress: Channel<manager::Progress>) -> Result<(), AppError> {
+    manager::install(reporter(progress)).await
+}
+
+#[cfg(all(test, unix))]
+mod tests;

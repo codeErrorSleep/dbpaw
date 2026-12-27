@@ -1,3 +1,4 @@
+import { parseJdbcProperties } from "./jdbc-properties";
 import presets from "@/lib/jdbc-presets.json";
 import type { ConnectionForm } from "@/services/api";
 import type { JdbcProfile } from "@/services/types/jdbc";
@@ -10,18 +11,30 @@ export type JdbcSetup = {
   port: string;
   database: string;
   jar?: string;
+  propertyText?: string;
 };
 export type DialogForm = ConnectionForm & { jdbcSetup?: JdbcSetup };
 
+export function jdbcPresetLabel(
+  name: string,
+  translate: (key: string) => string,
+) {
+  return ["custom", "Dameng", "KingbaseES"].includes(name)
+    ? translate("connection.dialog.jdbc." + name)
+    : name;
+}
+
 export function newJdbcSetup(preset: JdbcPreset): JdbcSetup {
   const match = preset.url.match(
-    /\/\/localhost:(\d+)(?:\/|;databaseName=)([^;]+)/,
+    /\/\/localhost:(\d+)(?:(?:\/|;databaseName=)([^;]+))?/,
   );
   return {
     preset,
     host: match ? "localhost" : "",
     port: match?.[1] ?? "",
-    database: match?.[2] ?? preset.url.slice("jdbc:h2:mem:".length),
+    database: match
+      ? (match[2] ?? "")
+      : preset.url.slice("jdbc:h2:mem:".length),
   };
 }
 
@@ -41,7 +54,11 @@ function safeHost(value: string) {
 // Only substitute identifiers. JDBC URL properties belong in the advanced manager.
 export function jdbcUrl({ preset, host, port, database }: JdbcSetup) {
   const db = database.trim();
-  if (!/^[\p{L}\p{N}_$-][\p{L}\p{N}_. $-]*$/u.test(db)) return null;
+  if (
+    !(preset.name === "Dameng" && !db) &&
+    !/^[\p{L}\p{N}_$-][\p{L}\p{N}_. $-]*$/u.test(db)
+  )
+    return null;
   if (preset.url.startsWith("jdbc:h2:mem:")) return "jdbc:h2:mem:" + db;
   const address = safeHost(host);
   if (
@@ -51,6 +68,15 @@ export function jdbcUrl({ preset, host, port, database }: JdbcSetup) {
     Number(port) > 65535
   )
     return null;
+  if (preset.name === "Dameng") {
+    return (
+      "jdbc:dm://" +
+      address +
+      ":" +
+      Number(port) +
+      (db ? "?schema=" + encodeURIComponent(db) : "")
+    );
+  }
   const url = preset.url.replace(
     /\/\/localhost:\d+(\/|;databaseName=)[^;]+/,
     (_, sep) => "//" + address + ":" + Number(port) + sep + db,
@@ -63,7 +89,8 @@ export function jdbcUrl({ preset, host, port, database }: JdbcSetup) {
 
 export function jdbcProfile(setup: JdbcSetup): JdbcProfile | null {
   const url = jdbcUrl(setup);
-  return url && setup.jar
-    ? { url, class: setup.preset.driver, jars: [setup.jar] }
+  const extra = parseJdbcProperties(setup.propertyText);
+  return url && setup.jar && extra
+    ? { ...extra, url, class: setup.preset.driver, jars: [setup.jar] }
     : null;
 }

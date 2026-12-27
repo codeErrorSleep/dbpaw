@@ -16,6 +16,7 @@ Quick reference:
 - `bun run test:rust:unit` - Run Rust unit tests (`cargo test --workspace --lib`)
 - `bun run test:integration` - Run database integration tests (requires Docker)
   - `IT_DB=mysql bun run test:integration` - Test specific database
+  - `IT_DB=jdbc-h2 H2_JAR=/path/to/h2.jar bun run test:integration` - Test JDBC driver, ephemeral commands and saved connections with Java 17+ on macOS or Linux, without Docker
   - `IT_DB=jdbc bun run test:integration` - Run the opt-in [four-database JDBC suite](jdbc.md) with Docker, Maven Central and JDK 17+
   - `IT_DB=all bun run test:integration` - Run the native database suites
   - `IT_REUSE_LOCAL_DB=1` - Reuse existing local database containers
@@ -36,20 +37,12 @@ Check usage when changing toolchains or dependency features. Multiple build hash
 
 Development and test builds omit debug symbols for `libduckdb-sys` only. To debug DuckDB internals, temporarily override the package profile with `cargo test --config 'profile.dev.package.libduckdb-sys.debug=2' --manifest-path src-tauri/Cargo.toml --lib duckdb`. Changing the profile can create another set of build artifacts.
 
+Cargo can count paths twice in a dry run. Compare the disk report before and after a one-time cleanup when retiring old DuckDB profiles. Stop all builds using the same target directory first. This removes **all** development variants of the native dependency, including the current one.
+
+```sh
+cargo clean --manifest-path src-tauri/Cargo.toml --profile dev -p libduckdb-sys
+```
+
 ## Website
 - `bun run website:dev` - Run Astro marketing site locally
 - `bun run website:build` - Build marketing site
-
-## Rust build disk usage
-
-Check usage periodically, especially after switching Rust toolchains, profiles or feature sets. These commands only inspect files.
-
-```sh
-df -h .
-du -sh src-tauri/target
-du -sh src-tauri/target/debug/{build,deps,incremental}
-du -sh src-tauri/target/debug/build/libduckdb-sys-*/out
-cargo clean --manifest-path src-tauri/Cargo.toml --dry-run -p libduckdb-sys
-```
-
-The bundled DuckDB build can have several active variants. A package clean preview may count duplicate paths. Use directory sizes to assess the cost. Keep the shared target directory during active development. If disk space is tight, stop builds and consider clearing incremental outputs first. Cleaning libduckdb-sys forces an expensive native rebuild. Avoid routine full cleans.

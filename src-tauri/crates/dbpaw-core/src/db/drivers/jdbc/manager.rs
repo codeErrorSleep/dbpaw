@@ -1,4 +1,5 @@
-use super::{downloads, Profile};
+pub use super::transport::Progress;
+use super::{cache, downloads, properties, repository::Repository, Profile};
 use crate::error::AppError;
 use serde::Serialize;
 use std::{
@@ -93,8 +94,10 @@ pub struct Entry {
 }
 #[derive(Serialize)]
 pub struct Inventory {
+    mirror: String,
     #[serde(rename = "cachedJar")]
     cached_jar: Option<String>,
+    cache: Vec<cache::Artifact>,
     profiles: Vec<Entry>,
     invalid: Vec<String>,
     java: Option<String>,
@@ -120,7 +123,8 @@ fn read_profile(path: &Path) -> Option<Profile> {
         return None;
     }
     let profile: Profile = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    (!credential_url(&profile.url)).then_some(profile)
+    (!credential_url(&profile.url) && properties::validate(&profile.properties).is_ok())
+        .then_some(profile)
 }
 
 pub async fn inventory(coordinate: Option<&str>) -> Result<Inventory, AppError> {
@@ -151,11 +155,24 @@ pub async fn inventory(coordinate: Option<&str>) -> Result<Inventory, AppError> 
         }
     }
     profiles.sort_by(|a, b| a.id.cmp(&b.id));
+    // The preset form only needs one verified JAR. The manager lists all
+    // versions without hashing every driver each time the dialog opens.
+    let repo = Repository::load(&root)?;
+    let mirror = repo.base.clone();
+    let cache_root = root.clone();
+    let coordinate = coordinate.map(str::to_owned);
+    let (cached_jar, cache) = tokio::task::spawn_blocking(move || match coordinate {
+        Some(coord) => {
+            downloads::cached_in(&cache_root, &coord, &repo).map(|jar| (jar, Vec::new()))
+        }
+        None => Ok((None, cache::list(&cache_root.join(repo.directory)))),
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))??;
     Ok(Inventory {
-        cached_jar: match coordinate {
-            Some(coord) => downloads::cached(&root, coord)?,
-            None => None,
-        },
+        mirror,
+        cached_jar,
+        cache,
         profiles,
         invalid,
         java: version(&java_path(&root)).await,
@@ -192,6 +209,7 @@ pub(super) fn store(
             "Use a driver class and a JDBC URL without credentials",
         ));
     }
+    properties::validate(&profile.properties)?;
     let jars = jar_paths(root, &profile)?;
     std::env::join_paths(jars).map_err(|_| AppError::validation("Invalid JDBC classpath"))?;
     let data =
@@ -230,11 +248,18 @@ pub fn remove(id: &str) -> Result<(), AppError> {
     fs::remove_file(path).map_err(io_error)
 }
 
-pub async fn download(coordinate: &str) -> Result<String, AppError> {
-    downloads::maven(&root()?, coordinate).await
+pub fn set_mirror(url: &str) -> Result<(), AppError> {
+    Repository::save(&root()?, url)
 }
-pub async fn install() -> Result<(), AppError> {
-    downloads::install(&root()?).await
+
+pub async fn download(
+    coordinate: &str,
+    report: impl Fn(Progress) + Send + Sync,
+) -> Result<String, AppError> {
+    downloads::maven(&root()?, coordinate, &report).await
+}
+pub async fn install(report: impl Fn(Progress) + Send + Sync) -> Result<(), AppError> {
+    downloads::install(&root()?, &report).await
 }
 
 #[cfg(test)]
@@ -246,6 +271,7 @@ mod tests {
         let root = dir.path();
         fs::write(root.join("test.jar"), []).unwrap();
         let mut p = Profile {
+            properties: Default::default(),
             class: "org.h2.Driver".into(),
             url: "jdbc:h2:mem:demo".into(),
             jars: vec!["test.jar".into()],

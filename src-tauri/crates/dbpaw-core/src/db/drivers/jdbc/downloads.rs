@@ -1,45 +1,11 @@
 use super::manager::{io_error, managed_java, version};
+use super::repository::Repository;
+use super::transport::{client, get, Phase, Progress, Report};
 use crate::error::AppError;
-use reqwest::Client;
 use sha2::{Digest, Sha256};
-use std::{fs, io::Cursor, path::Path, time::Duration};
+use std::{fs, io::Cursor, path::Path};
 
-fn client() -> Result<Client, AppError> {
-    Client::builder()
-        .https_only(true)
-        .user_agent("DbPaw JDBC manager")
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(300))
-        .build()
-        .map_err(|e| AppError::internal(e.to_string()))
-}
-
-async fn get(client: &Client, url: &str, max: usize) -> Result<Vec<u8>, AppError> {
-    let mut response =
-        client.get(url).send().await.map_err(|e| {
-            AppError::internal(format!("JDBC download failed: {}", e.without_url()))
-        })?;
-    if !response.status().is_success() {
-        return Err(AppError::internal(format!(
-            "JDBC download HTTP {}",
-            response.status()
-        )));
-    }
-    let mut data = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| AppError::internal("JDBC download interrupted"))?
-    {
-        if data.len() + chunk.len() > max {
-            return Err(AppError::validation("Download exceeds size limit"));
-        }
-        data.extend_from_slice(&chunk);
-    }
-    Ok(data)
-}
-
-fn maven_path(coordinate: &str) -> Result<String, AppError> {
+pub(super) fn maven_path(coordinate: &str) -> Result<String, AppError> {
     let parts: Vec<_> = coordinate.split(':').collect();
     let [group, artifact, version] = parts.as_slice() else {
         return Err(AppError::validation("Expected group:artifact:version"));
@@ -62,10 +28,19 @@ fn maven_path(coordinate: &str) -> Result<String, AppError> {
     ))
 }
 
-// Only reuse complete artifacts checked against Maven Central during download.
+// Only reuse complete artifacts checked against the selected repository during download.
 // A missing receipt (including older installations) triggers a fresh verification.
+#[cfg(test)]
 pub(super) fn cached(root: &Path, coordinate: &str) -> Result<Option<String>, AppError> {
-    let name = format!("maven/{}", maven_path(coordinate)?);
+    cached_in(root, coordinate, &Repository::load(root)?)
+}
+
+pub(super) fn cached_in(
+    root: &Path,
+    coordinate: &str,
+    repo: &Repository,
+) -> Result<Option<String>, AppError> {
+    let name = format!("{}/{}", repo.directory, maven_path(coordinate)?);
     let file = root.join(&name);
     let receipt = file.with_extension("jar.sha1");
     if !receipt.is_file()
@@ -82,39 +57,63 @@ pub(super) fn cached(root: &Path, coordinate: &str) -> Result<Option<String>, Ap
         .then_some(name))
 }
 
-pub(super) async fn maven(root: &Path, coordinate: &str) -> Result<String, AppError> {
+pub(super) fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
+    let parent = path.parent().unwrap();
+    fs::create_dir_all(parent).map_err(io_error)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
+    std::io::Write::write_all(&mut temp, data).map_err(io_error)?;
+    temp.persist(path).map_err(|e| io_error(e.error))?;
+    Ok(())
+}
+
+pub(super) async fn maven(
+    root: &Path,
+    coordinate: &str,
+    report: Report<'_>,
+) -> Result<String, AppError> {
+    let repo = Repository::load(root)?;
+    if let Some(name) = cached_in(root, coordinate, &repo)? {
+        return Ok(name);
+    }
     let path = maven_path(coordinate)?;
-    let url = format!("https://repo.maven.apache.org/maven2/{path}");
+    let url = format!("{}{path}", repo.base);
     let client = client()?;
     // Maven Central publishes SHA-1 sidecars even for artifacts without SHA-256.
     // HTTPS authenticates the repository. The sidecar detects incomplete files.
-    let checksum = get(&client, &format!("{url}.sha1"), 512).await?;
+    let checksum = get(
+        &client,
+        &format!("{url}.sha1"),
+        512,
+        Phase::Metadata,
+        report,
+    )
+    .await?;
     let expected = String::from_utf8_lossy(&checksum)
         .trim()
         .to_ascii_lowercase();
-    let name = format!("maven/{path}");
+    if expected.len() != 40 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AppError::validation("Invalid Maven checksum"));
+    }
+    let name = format!("{}/{path}", repo.directory);
     let target = root.join(&name);
     if target.is_file() && target.metadata().map_err(io_error)?.len() <= 128 * 1024 * 1024 {
         let cached = fs::read(&target).map_err(io_error)?;
         if cached.starts_with(b"PK\x03\x04")
             && format!("{:x}", sha1::Sha1::digest(&cached)) == expected
         {
-            fs::write(target.with_extension("jar.sha1"), &expected).map_err(io_error)?;
+            atomic_write(&target.with_extension("jar.sha1"), expected.as_bytes())?;
             return Ok(name);
         }
     }
-    let data = get(&client, &url, 128 * 1024 * 1024).await?;
+    let data = get(&client, &url, 128 * 1024 * 1024, Phase::Download, report).await?;
+    report(Progress::stage(Phase::Verify));
     if format!("{:x}", sha1::Sha1::digest(&data)) != expected || !data.starts_with(b"PK\x03\x04") {
         return Err(AppError::validation(
             "Invalid Maven JAR or checksum mismatch",
         ));
     }
-    let parent = target.parent().unwrap();
-    fs::create_dir_all(parent).map_err(io_error)?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
-    std::io::Write::write_all(&mut temp, &data).map_err(io_error)?;
-    temp.persist(&target).map_err(|e| io_error(e.error))?;
-    fs::write(target.with_extension("jar.sha1"), expected).map_err(io_error)?;
+    atomic_write(&target, &data)?;
+    atomic_write(&target.with_extension("jar.sha1"), expected.as_bytes())?;
     Ok(name)
 }
 
@@ -152,7 +151,7 @@ fn unpack(bytes: Vec<u8>, dest: &Path) -> Result<(), AppError> {
 
 static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub(super) async fn install(root: &Path) -> Result<(), AppError> {
+pub(super) async fn install(root: &Path, report: Report<'_>) -> Result<(), AppError> {
     let _guard = INSTALL.lock().await;
     let target = root.join("temurin-21");
     if version(&managed_java(root)).await.is_some() {
@@ -176,8 +175,9 @@ pub(super) async fn install(root: &Path) -> Result<(), AppError> {
     };
     let api=format!("https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture={arch}&image_type=jre&os={os}&vendor=eclipse");
     let client = client()?;
-    let json: serde_json::Value = serde_json::from_slice(&get(&client, &api, 1024 * 1024).await?)
-        .map_err(|_| AppError::internal("Invalid Adoptium metadata"))?;
+    let json: serde_json::Value =
+        serde_json::from_slice(&get(&client, &api, 1024 * 1024, Phase::Metadata, report).await?)
+            .map_err(|_| AppError::internal("Invalid Adoptium metadata"))?;
     let package = &json[0]["binary"]["package"];
     let link = package["link"]
         .as_str()
@@ -186,11 +186,13 @@ pub(super) async fn install(root: &Path) -> Result<(), AppError> {
                 && l.ends_with(if cfg!(windows) { ".zip" } else { ".tar.gz" })
         })
         .ok_or_else(|| AppError::unsupported("No matching Temurin 21 JRE"))?;
-    let data = get(&client, link, 128 * 1024 * 1024).await?;
+    let data = get(&client, link, 128 * 1024 * 1024, Phase::Download, report).await?;
+    report(Progress::stage(Phase::Verify));
     if package["checksum"].as_str() != Some(&format!("{:x}", Sha256::digest(&data))) {
         return Err(AppError::validation("Temurin SHA-256 mismatch"));
     }
     fs::create_dir_all(root).map_err(io_error)?;
+    report(Progress::stage(Phase::Unpack));
     let staging = tempfile::tempdir_in(root).map_err(io_error)?;
     let dir = staging.path().to_owned();
     tokio::task::spawn_blocking(move || unpack(data, &dir))
@@ -267,14 +269,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn explicitly_downloading_a_verified_jar_works_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let coord = "com.example:offline:1";
+        let name = format!("maven/{}", maven_path(coord).unwrap());
+        let path = dir.path().join(&name);
+        let bytes = b"PK\x03\x04test";
+        atomic_write(&path, bytes).unwrap();
+        atomic_write(
+            &path.with_extension("jar.sha1"),
+            format!("{:x}", sha1::Sha1::digest(bytes)).as_bytes(),
+        )
+        .unwrap();
+        let result = maven(dir.path(), coord, &|_| panic!("cache hit must not fetch"))
+            .await
+            .unwrap();
+        assert_eq!(result, name);
+    }
+
+    #[tokio::test]
+    #[ignore = "Downloads H2 from a separate HTTPS Maven repository"]
+    async fn custom_mirror_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let coord = "com.h2database:h2:2.3.232";
+        Repository::save(root, "https://repo1.maven.org/maven2").unwrap();
+        let jar = maven(root, coord, &|_| {}).await.unwrap();
+        assert!(jar.starts_with("mirrors/"));
+        assert_eq!(cached(root, coord).unwrap(), Some(jar.clone()));
+        Repository::save(root, "").unwrap();
+        assert_eq!(cached(root, coord).unwrap(), None);
+        assert!(root.join(jar).is_file());
+    }
+
+    #[tokio::test]
     #[ignore = "Downloads a JRE and H2 to a temporary directory"]
     async fn managed_runtime_and_maven_roundtrip() {
         use super::super::JdbcDriver;
         use crate::{db::drivers::DatabaseDriver, models::ConnectionForm};
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let jar = maven(root, "com.h2database:h2:2.3.232").await.unwrap();
-        install(root).await.unwrap();
+        let jar = maven(root, "com.h2database:h2:2.3.232", &|_| {})
+            .await
+            .unwrap();
+        install(root, &|_| {}).await.unwrap();
         assert!(managed_java(root).is_file());
         let config =
             serde_json::json!({"url":"jdbc:h2:mem:test","class":"org.h2.Driver","jars":[jar]});

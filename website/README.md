@@ -4,9 +4,11 @@ Marketing site for DbPaw powered by Astro.
 
 ## Commands
 
+Use Node.js 22.12+ and Bun 1.3.10. From the repository root, the build installs the website dependencies from its own lockfile.
+
 ```bash
-bun run start
-bun run build
+bun run website:build
+bun run website:dev
 ```
 
 ## Data source
@@ -16,5 +18,6 @@ bun run build
 
 ## Cloudflare Pages
 
+- Set `NODE_VERSION=22.21.1` and `BUN_VERSION=1.3.10`.
 - Build command: `bun run website:build` (from repo root)
 - Output directory: `website/dist`

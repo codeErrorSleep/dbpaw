@@ -1,0 +1,115 @@
+// Run through IT_DB=jdbc-h2. The launcher isolates HOME before starting the tests.
+use super::*;
+use crate::{
+    commands::{connection, metadata, query},
+    db::local::LocalDb,
+    models::ConnectionForm,
+};
+use std::{env, fs, path::PathBuf, sync::Arc};
+
+fn fixture(name: &str) -> (PathBuf, ConnectionForm, Profile) {
+    assert_eq!(env::var("IT_DB").as_deref(), Ok("jdbc-h2"));
+    let home = PathBuf::from(env::var_os("DBPAW_JDBC_TEST_HOME").unwrap());
+    assert_eq!(manager::root().unwrap(), home.join(".dbpaw/jdbc"));
+    let jar = fs::canonicalize(env::var_os("H2_JAR").unwrap()).unwrap();
+    let profile = serde_json::from_value(serde_json::json!({
+        "class": "org.h2.Driver",
+        "url": format!("jdbc:h2:mem:{name}"),
+        "jars": [jar],
+    }))
+    .unwrap();
+    let form = ConnectionForm {
+        name: Some(name.into()),
+        driver: "jdbc".into(),
+        host: Some(name.into()),
+        username: Some("sa".into()),
+        ..Default::default()
+    };
+    (home, form, profile)
+}
+
+#[tokio::test]
+#[ignore = "IT_DB=jdbc-h2 with a temporary HOME and H2_JAR"]
+async fn jdbc_h2_ephemeral_commands() {
+    let (_, form, profile) = fixture("probe");
+    manager::save("probe", profile, false).unwrap();
+    let probe = connection::test_connection_ephemeral(form.clone())
+        .await
+        .unwrap();
+    assert!(probe.success);
+    let row = query::execute_by_conn_direct(form.clone(), "SELECT '就绪' AS LABEL".into())
+        .await
+        .unwrap();
+    assert_eq!(row.data[0]["LABEL"], "就绪");
+    manager::remove("probe").unwrap();
+    assert!(connection::test_connection_ephemeral(form).await.is_err());
+}
+
+#[tokio::test]
+#[ignore = "IT_DB=jdbc-h2 with a temporary HOME and H2_JAR"]
+async fn jdbc_h2_saved_connection_shares_catalog_and_invalidates_sessions() {
+    let (home, form, profile) = fixture("saved");
+    let state = AppState::new();
+    let db = LocalDb::init_with_app_dir(&home.join("local"))
+        .await
+        .unwrap();
+    *state.local_db.lock().await = Some(Arc::new(db));
+    save_profile(&state, "saved", profile.clone(), false)
+        .await
+        .unwrap();
+    let id = connection::create_connection_direct(&state, form)
+        .await
+        .unwrap()
+        .id;
+    assert!(remove_profile(&state, "saved").await.is_err());
+    let catalogs = connection::list_databases_by_id_direct(&state, id)
+        .await
+        .unwrap();
+    assert_eq!(catalogs, ["SAVED"]);
+    let execute = |sql: &str, database| {
+        query::execute_query_by_id_direct(&state, id, sql.to_owned(), database, None, None)
+    };
+    execute(
+        "CREATE TABLE demo (id BIGINT PRIMARY KEY, label VARCHAR(40))",
+        None,
+    )
+    .await
+    .unwrap();
+    execute(
+        "INSERT INTO demo VALUES (1, '共享会话')",
+        Some(catalogs[0].clone()),
+    )
+    .await
+    .unwrap();
+    let meta = metadata::get_table_metadata_direct(
+        &state,
+        id,
+        Some(catalogs[0].clone()),
+        "PUBLIC".into(),
+        "DEMO".into(),
+    )
+    .await
+    .unwrap();
+    assert!(meta.columns[0].primary_key);
+    let rows = execute("SELECT label FROM demo", None).await.unwrap();
+    assert_eq!(rows.data[0]["LABEL"], "共享会话");
+
+    // Replacing a profile closes its JVM. A fresh H2 memory database has no demo table.
+    save_profile(&state, "saved", profile, true).await.unwrap();
+    assert!(state
+        .pool_manager
+        .get_connection(&id.to_string())
+        .await
+        .is_none());
+    assert!(execute("SELECT label FROM demo", None).await.is_err());
+    let rows = execute("SELECT 'ready' AS LABEL", None).await.unwrap();
+    assert_eq!(rows.data[0]["LABEL"], "ready");
+    connection::delete_connection_direct(&state, id)
+        .await
+        .unwrap();
+    remove_profile(&state, "saved").await.unwrap();
+    assert!(connection::get_connections_direct(&state)
+        .await
+        .unwrap()
+        .is_empty());
+}
