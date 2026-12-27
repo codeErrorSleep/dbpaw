@@ -42,7 +42,11 @@ jobs:
             const tag = process.env.TAG_NAME;
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-            const body = process.env.RELEASE_BODY;
+            const fs = require('node:fs');
+            const notes = `docs/releases/${tag}.md`;
+            const body = /^v[0-9]+[.][0-9]+[.][0-9]+$/.test(tag) && fs.existsSync(notes)
+              ? fs.readFileSync(notes, 'utf8').trim()
+              : process.env.RELEASE_BODY;
             const releaseName = `DbPaw ${tag}`;
             const manualTag = context.payload?.inputs?.tag;
 
