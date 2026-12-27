@@ -8,6 +8,8 @@ it never happens again.
 
 - Update `hickory-resolver`, `hickory-net`, and `hickory-proto` together. Cargo can resolve mismatched patch versions that fail to compile because the resolver expects missing network error variants.
 
+- An uncaught JDBC worker failure must terminate the agent. Replacing the worker leaves Rust waiting forever for the missing protocol reply.
+
 - Tauri injects `Channel<T>` as a command argument. Wrapping it in `Option` requires an unavailable Deserialize implementation. Pass a channel with a no-op listener when the caller does not need progress.
 
 - Check actual disk usage before estimating build-cache savings. Cargo package clean dry runs can list the same DuckDB paths twice. Deduplicate paths and account for hard links before reporting reclaimable space.

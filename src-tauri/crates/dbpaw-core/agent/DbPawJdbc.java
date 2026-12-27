@@ -113,7 +113,13 @@ class DbPawJdbc {
     // Rust serializes ordinary operations. Only cancellation may overlap a
     // running statement. Clear the target before publishing its final reply.
     void serve(BufferedReader in, DataOutputStream out) throws IOException {
-        var worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        // A replacement worker cannot recover a lost reply. Close the protocol
+        // pipe on fatal errors so the parent never waits on an abandoned request.
+        var worker = java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+            var thread = new Thread(task, "jdbc-worker");
+            thread.setUncaughtExceptionHandler((t, error) -> Runtime.getRuntime().halt(1));
+            return thread;
+        });
         try {
             while (true) {
                 String[] req = read(in);
