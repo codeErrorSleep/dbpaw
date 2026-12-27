@@ -3,6 +3,33 @@ use dbpaw_core::db::drivers::jdbc::{manager, Profile};
 use tauri::{ipc::Channel, State};
 
 #[tauri::command]
+pub async fn jdbc_apply_edits(
+    state: State<'_, AppState>,
+    id: i64,
+    schema: String,
+    table: String,
+    edits: Vec<dbpaw_core::db::drivers::jdbc::TableEdit>,
+) -> Result<(), AppError> {
+    apply_edits(&state, id, &schema, &table, &edits).await
+}
+
+async fn apply_edits(
+    state: &AppState,
+    id: i64,
+    schema: &str,
+    table: &str,
+    edits: &[dbpaw_core::db::drivers::jdbc::TableEdit],
+) -> Result<(), AppError> {
+    // Never reconnect or replay a write against another session.
+    let driver = state
+        .pool_manager
+        .get_connection(&id.to_string())
+        .await
+        .ok_or_else(|| AppError::validation("Reconnect and refresh the table before editing"))?;
+    driver.apply_table_edits(schema, table, edits).await
+}
+
+#[tauri::command]
 pub async fn jdbc_inventory(coordinate: Option<String>) -> Result<manager::Inventory, AppError> {
     manager::inventory(coordinate.as_deref()).await
 }

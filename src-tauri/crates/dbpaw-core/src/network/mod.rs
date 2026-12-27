@@ -102,6 +102,7 @@ pub async fn start_network_tunnel(form: &ConnectionForm) -> Result<NetworkTunnel
             "mysql" | "mariadb" | "tidb" => 3306,
             "starrocks" | "doris" => 9030,
             "postgres" => 5432,
+            "jdbc" => 0, // Always require the endpoint extracted from the profile.
             "clickhouse" => 8123,
             "mssql" => 1433,
             "oracle" => 1521,

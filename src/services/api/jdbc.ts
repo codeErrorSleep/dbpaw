@@ -6,6 +6,8 @@ type Listener = (progress: JdbcProgress) => void;
 
 export const jdbcApi = {
   jdbc: {
+    applyEdits: (args: import("../types/jdbc").JdbcEditRequest) =>
+      invoke(COMMANDS.JDBC_APPLY_EDITS, args),
     inventory: (coordinate?: string) =>
       invoke(COMMANDS.JDBC_INVENTORY, { coordinate }),
     save: (id: string, profile: JdbcProfile, replace: boolean) =>

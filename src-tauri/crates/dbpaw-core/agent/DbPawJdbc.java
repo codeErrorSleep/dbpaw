@@ -98,6 +98,8 @@ class DbPawJdbc {
             Class.forName(config[0]);
             try (Connection db = DriverManager.getConnection(config[1], props)) {
                 var agent = new DbPawJdbc(db);
+                agent.writeUrl = config[1];
+                agent.writeProperties = props;
                 reply(out, true);
                 agent.serve(in, out);
             }
@@ -106,6 +108,8 @@ class DbPawJdbc {
         }
     }
 
+    private String writeUrl;
+    private Properties writeProperties;
     private String activeId;
     private Statement activeStatement;
     private boolean cancelRequested;
@@ -185,6 +189,7 @@ class DbPawJdbc {
             case "metadata" -> metadata(a[1], a[2]);
             case "query" -> query(a[1], 0, 10000, false);
             case "page" -> page(a);
+            case "edits" -> edits(a);
             default -> throw new IllegalArgumentException();
         };
     }
@@ -289,6 +294,95 @@ class DbPawJdbc {
         }
         String end = q.equals("[") ? "]" : q;
         return q + id.replace(end, end+end) + end;
+    }
+
+    // Isolate grid commits from transactions opened by SQL editor tabs.
+    boolean edits(String[] a) throws SQLException {
+        if (db.isReadOnly() || !db.getAutoCommit()) throw new SQLException("Read-only or manual transaction", "25000");
+        try (var writer = DriverManager.getConnection(writeUrl, writeProperties)) {
+            if (!Objects.equals(db.getCatalog(), writer.getCatalog())
+                    || !writer.getMetaData().supportsTransactions()) throw new SQLException("Catalog or transaction mismatch", "25000");
+            var agent = new DbPawJdbc(writer);
+            writer.setAutoCommit(false);
+            try {
+                agent.applyEdits(a);
+                writer.commit();
+                return true;
+            } catch (SQLException | RuntimeException e) {
+                writer.rollback();
+                throw e;
+            }
+        }
+    }
+
+    void applyEdits(String[] a) throws SQLException {
+        String schema = a[1], table = a[2], catalog = db.getCatalog();
+        String scope = schema.isEmpty() ? null : schema;
+        String target = (schema.isEmpty() ? "" : quote(schema)+".") + quote(table);
+        var keys = new LinkedHashSet<String>();
+        var types = new HashMap<String,Integer>();
+        try (var rs = meta.getPrimaryKeys(catalog, scope, table)) {
+            while (rs.next()) {
+                if (table.equals(rs.getString("TABLE_NAME"))
+                        && schema.equals(Objects.toString(rs.getString("TABLE_SCHEM"), "")))
+                    keys.add(rs.getString("COLUMN_NAME"));
+            }
+        }
+        if (keys.isEmpty()) throw new SQLException("Missing primary key", "42000");
+        try (var rs = meta.getColumns(catalog, pattern(schema), pattern(table), "%")) {
+            while (rs.next()) {
+                if (table.equals(rs.getString("TABLE_NAME"))
+                        && schema.equals(Objects.toString(rs.getString("TABLE_SCHEM"), "")))
+                    types.put(rs.getString("COLUMN_NAME"), rs.getInt("DATA_TYPE"));
+            }
+        }
+        int index = 3;
+        while (index < a.length) {
+            String op = a[index++];
+            var original = new LinkedHashMap<String,String>();
+            var values = new LinkedHashMap<String,String>();
+            for (int n = Integer.parseInt(a[index++]); n > 0; n--)
+                original.put(a[index++], a[index++]);
+            for (int n = Integer.parseInt(a[index++]); n > 0; n--) {
+                String col = a[index++];
+                boolean isNull = Boolean.parseBoolean(a[index++]);
+                String value = a[index++];
+                values.put(col, isNull ? null : value);
+            }
+            if (!op.equals("insert") && !original.keySet().equals(keys))
+                throw new SQLException("Incomplete primary key", "42000");
+            var columns = new StringJoiner(", ");
+            var assignments = new StringJoiner(", ");
+            var where = new StringJoiner(" AND ");
+            for (String col : values.keySet()) {
+                columns.add(quote(col));
+                assignments.add(quote(col)+" = ?");
+            }
+            for (String key : original.keySet()) where.add(quote(key)+" = ?");
+            String sql = switch (op) {
+                case "insert" -> "INSERT INTO "+target+" ("+columns+") VALUES ("
+                    +String.join(", ", Collections.nCopies(values.size(), "?"))+")";
+                case "update" -> "UPDATE "+target+" SET "+assignments+" WHERE "+where;
+                case "delete" -> "DELETE FROM "+target+" WHERE "+where;
+                default -> throw new IllegalArgumentException();
+            };
+            try (var st = db.prepareStatement(sql)) {
+                int i = 1;
+                for (var fields : List.of(values, original)) {
+                    for (var entry : fields.entrySet()) {
+                        Integer type = types.get(entry.getKey());
+                        if (type == null) throw new SQLException("Unknown column", "42S22");
+                        String value = entry.getValue();
+                        if (value == null) st.setNull(i, type);
+                        else if (type == Types.BINARY || type == Types.VARBINARY || type == Types.LONGVARBINARY || type == Types.BLOB)
+                            st.setBytes(i, Base64.getDecoder().decode(value));
+                        else st.setObject(i, value, type);
+                        i++;
+                    }
+                }
+                if (st.executeUpdate() != 1) throw new SQLException("Stale row", "40001");
+            }
+        }
     }
 
     Object page(String[] a) throws SQLException {

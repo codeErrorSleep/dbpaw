@@ -51,7 +51,7 @@ export const getConnectionFormCapabilities = (
       showDatabase: false,
       showSchema: false,
       showSsl: false,
-      showSsh: false,
+      showSsh: driver === "jdbc",
       showFilePath: false,
       showSqliteKey: false,
     };

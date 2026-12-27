@@ -161,6 +161,7 @@ export const COMMANDS = {
   MCP_CONFIGURE_CLIENT: "mcp_configure_client",
 
   // System
+  JDBC_APPLY_EDITS: "jdbc_apply_edits",
   JDBC_INVENTORY: "jdbc_inventory",
   JDBC_SAVE_PROFILE: "jdbc_save_profile",
   JDBC_REMOVE_PROFILE: "jdbc_remove_profile",

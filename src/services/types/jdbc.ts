@@ -27,3 +27,16 @@ export interface JdbcProgress {
 }
 
 export type JdbcProgressSink = { onmessage: (event: JdbcProgress) => void };
+
+export type JdbcEdit = {
+  op: "insert" | "update" | "delete";
+  keys: Record<string, string>;
+  values: Record<string, string | null>;
+};
+
+export type JdbcEditRequest = {
+  id: number;
+  schema: string;
+  table: string;
+  edits: JdbcEdit[];
+};

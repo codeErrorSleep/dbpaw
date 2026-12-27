@@ -46,6 +46,8 @@ export function handleJdbc(
   const jars = repositories.get(data.mirror) ?? new Map<string, string>();
   repositories.set(data.mirror, jars);
   switch (cmd) {
+    case COMMANDS.JDBC_APPLY_EDITS:
+      return Promise.resolve();
     case COMMANDS.JDBC_SET_MIRROR: {
       const url = normalizeMirror(args.url ?? "");
       if (!url) return Promise.reject(new Error("Invalid mirror"));

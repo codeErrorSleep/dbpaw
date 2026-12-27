@@ -94,6 +94,18 @@ async fn jdbc_h2_saved_connection_shares_catalog_and_invalidates_sessions() {
     let rows = execute("SELECT label FROM demo", None).await.unwrap();
     assert_eq!(rows.data[0]["LABEL"], "共享会话");
 
+    let batch = serde_json::from_value::<Vec<dbpaw_core::db::drivers::jdbc::TableEdit>>(
+        serde_json::json!([
+            {"op":"update","keys":{"ID":"1"},"values":{"LABEL":"edited"}}
+        ]),
+    )
+    .unwrap();
+    apply_edits(&state, id, "PUBLIC", "DEMO", &batch)
+        .await
+        .unwrap();
+    let rows = execute("SELECT label FROM demo", None).await.unwrap();
+    assert_eq!(rows.data[0]["LABEL"], "edited");
+
     // Replacing a profile closes its JVM. A fresh H2 memory database has no demo table.
     save_profile(&state, "saved", profile, true).await.unwrap();
     assert!(state
