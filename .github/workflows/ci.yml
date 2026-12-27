@@ -1,6 +1,15 @@
 name: CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      jdbc:
+        description: JDBC integration suite
+        type: choice
+        default: h2
+        options:
+          - h2
+          - full
   pull_request:
     branches:
       - main
@@ -81,7 +90,7 @@ jobs:
     name: Rust Check
     runs-on: ubuntu-22.04
     # Cold builds compile bundled DuckDB, then link both workspace test binaries.
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.jdbc == 'full' && 60 || 45 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -117,6 +126,24 @@ jobs:
 
       - name: Run rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --workspace --lib
+
+      - name: Exercise H2 driver and connection commands
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export H2_JAR="$RUNNER_TEMP/h2-2.3.232.jar"
+          curl --fail --silent --show-error --retry 2 --max-time 60 \
+            https://repo.maven.apache.org/maven2/com/h2database/h2/2.3.232/h2-2.3.232.jar \
+            --output "$H2_JAR"
+          echo "8dae62d22db8982c3dcb3826edb9c727c5d302063a67eef7d63d82de401f07d3  $H2_JAR" | sha256sum --check
+          IT_DB=jdbc-h2 bash scripts/test-integration.sh
+
+      - name: Exercise managed JRE and four Docker databases
+        if: github.event_name == 'workflow_dispatch' && inputs.jdbc == 'full'
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --workspace --lib managed_runtime_and_maven_roundtrip -- --ignored --test-threads=1
+          IT_DB=jdbc bash scripts/test-integration.sh
 
       - name: Report Rust disk use
         if: always()

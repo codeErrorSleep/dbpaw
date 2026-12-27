@@ -59,9 +59,28 @@ cleanup_it_containers() {
   ids="$(docker ps -aq --filter "name=${it_container_prefix}" || true)"
   if [[ -n "${ids}" ]]; then
     echo "[cleanup] removing leftover integration containers: ${it_container_prefix}*"
-    docker rm -fv ${ids} >/dev/null 2>&1 || true
+    local container_id
+    while IFS= read -r container_id; do
+      docker rm -fv "$container_id" >/dev/null 2>&1 || true
+    done <<< "$ids"
   fi
 }
+
+if [[ "${it_db}" == jdbc-h2 ]]; then
+  # Keep the developer's profiles and local SQLite database out of the tests.
+  : "${H2_JAR:?Set H2_JAR to a trusted local H2 JAR}"
+  [[ -f "$H2_JAR" ]] || { echo "H2_JAR is not a file" >&2; exit 1; }
+  H2_JAR="$(cd "$(dirname "$H2_JAR")" && pwd)/$(basename "$H2_JAR")"
+  export H2_JAR
+  DBPAW_JDBC_TEST_HOME="$(mktemp -d "${TMPDIR:-/tmp}/dbpaw-jdbc.XXXXXXXX")"
+  export DBPAW_JDBC_TEST_HOME
+  trap 'rm -rf -- "$DBPAW_JDBC_TEST_HOME"' EXIT
+  export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+  export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+  HOME="$DBPAW_JDBC_TEST_HOME" cargo test --locked --manifest-path src-tauri/Cargo.toml \
+    --workspace --lib jdbc_h2_ -- --ignored --test-threads=1
+  exit 0
+fi
 
 if [[ "${it_db}" == jdbc ]]; then
   if [[ "${it_reuse_local_db}" == 1 ]]; then
@@ -72,7 +91,13 @@ if [[ "${it_db}" == jdbc ]]; then
   it_container_prefix="dbpaw-jdbc-$$-${RANDOM}-"
   export IT_CONTAINER_PREFIX="${it_container_prefix}"
   trap cleanup_it_containers EXIT
-  cargo test --manifest-path src-tauri/Cargo.toml -p dbpaw-core --lib \
+  # CI already compiled both workspace test binaries. Keep standalone driver
+  # development independent of desktop libraries on other machines.
+  packages=(-p dbpaw-core)
+  if [[ "${CI:-}" == true ]]; then
+    packages=(--workspace)
+  fi
+  cargo test --locked --manifest-path src-tauri/Cargo.toml "${packages[@]}" --lib \
     db::drivers::jdbc::docker_tests:: -- --ignored --nocapture --test-threads=1
   exit 0
 fi
@@ -230,7 +255,7 @@ case "${it_db}" in
     run_db2
     ;;
   *)
-    echo "[error] Invalid IT_DB='${it_db}'. Expected one of: jdbc|proxy|mysql|starrocks|doris|mariadb|postgres|clickhouse|mssql|duckdb|sqlite|oracle|redis|elasticsearch|mongodb|cassandra|db2|all"
+    echo "[error] Invalid IT_DB='${it_db}'. Expected one of: jdbc-h2|jdbc|proxy|mysql|starrocks|doris|mariadb|postgres|clickhouse|mssql|duckdb|sqlite|oracle|redis|elasticsearch|mongodb|cassandra|db2|all"
     exit 1
     ;;
 esac

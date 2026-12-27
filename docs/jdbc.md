@@ -80,14 +80,18 @@ H2 内存库的数据只在该进程存活期间保留。测试连接会单独�
 ```sh
 cargo check --manifest-path src-tauri/Cargo.toml -p dbpaw-core
 cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib
-H2_JAR=/path/to/h2-2.3.232.jar cargo test --manifest-path src-tauri/Cargo.toml -p dbpaw-core --lib jdbc_h2_roundtrip -- --ignored --test-threads=1
+IT_DB=jdbc-h2 H2_JAR=/path/to/h2-2.3.232.jar bun run test:integration
 ```
 
+
+H2 命令适用于 macOS 和 Linux。请提供可信的本地 JAR。脚本使用临时 HOME 和独立 SQLite 库，依次验证驱动、临时连接、保存连接、跨 catalog 视图共享会话和替换配置后的断开重连。测试结束后删除临时目录。无需 Docker。
+
+GitHub Actions 的 CI 支持手动选择 `h2` 或 `full`。前者下载并校验固定版本的 H2，后者额外验证托管 JRE 和下面的四库 Docker 流程。日常推送和拉取请求不会触发联网集成测试。
 
 以下测试会在临时目录联网下载 H2 与 Temurin 21，并用托管运行时执行查询。
 
 ```sh
-cargo test --manifest-path src-tauri/Cargo.toml -p dbpaw-core --lib managed_runtime_and_maven_roundtrip -- --ignored --test-threads=1
+cargo test --manifest-path src-tauri/Cargo.toml --locked --workspace --lib managed_runtime_and_maven_roundtrip -- --ignored --test-threads=1
 ```
 
 ### 四库 Docker 回归
