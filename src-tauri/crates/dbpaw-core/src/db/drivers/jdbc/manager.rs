@@ -117,7 +117,7 @@ fn credential_url(url: &str) -> bool {
             .is_some_and(|s| s.split_once('@').is_some_and(|(u, _)| u.contains('/')))
 }
 
-fn read_profile(path: &Path) -> Option<Profile> {
+pub(super) fn read_profile(path: &Path) -> Option<Profile> {
     let info = path.symlink_metadata().ok()?;
     if !info.is_file() || info.len() > 128 * 1024 {
         return None;
@@ -165,7 +165,13 @@ pub async fn inventory(coordinate: Option<&str>) -> Result<Inventory, AppError> 
         Some(coord) => {
             downloads::cached_in(&cache_root, &coord, &repo).map(|jar| (jar, Vec::new()))
         }
-        None => Ok((None, cache::list(&cache_root.join(repo.directory)))),
+        None => {
+            let mut artifacts = cache::list(&cache_root.join(&repo.directory));
+            for item in &mut artifacts {
+                item.jar = format!("{}/{}", repo.directory, item.jar);
+            }
+            Ok((None, artifacts))
+        }
     })
     .await
     .map_err(|e| AppError::internal(e.to_string()))??;
@@ -195,6 +201,7 @@ pub(super) fn store(
     replace: bool,
 ) -> Result<(), AppError> {
     validate_id(id)?;
+    let _guard = super::uninstall::lock()?;
     if !profile.url.starts_with("jdbc:")
         || profile.url.len() < 7
         || credential_url(&profile.url)
@@ -248,7 +255,12 @@ pub fn remove(id: &str) -> Result<(), AppError> {
     fs::remove_file(path).map_err(io_error)
 }
 
+pub fn uninstall(coordinate: &str, mirror: &str) -> Result<(), AppError> {
+    super::uninstall::remove(&root()?, coordinate, mirror)
+}
+
 pub fn set_mirror(url: &str) -> Result<(), AppError> {
+    let _guard = super::uninstall::lock()?;
     Repository::save(&root()?, url)
 }
 

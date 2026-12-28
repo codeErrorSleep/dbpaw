@@ -55,6 +55,8 @@ it never happens again.
 
 ## Frontend / TypeScript
 
+- Connection dialogs must release their portal and overlay on close even when a
+  background WebView pauses CSS animations. Test with paused exit animations.
 - Bind JDBC install approval to the displayed Maven repository. Clear the selected JAR before switching and refresh inventory only after the new setting is saved, so old cache checks cannot re-enable a stale driver.
 
 - Keep frontend helpers compatible with the configured TypeScript library target. Array.at is unavailable here even when the local Bun runtime supports it.
@@ -104,6 +106,10 @@ it never happens again.
 
 ## Database Drivers
 
+- Evict a failed pooled driver only if the pool still contains that instance.
+  Never send pending SQL to a replacement session after losing transaction state.
+- Replace managed JARs by Maven group and artifact in classpath order. Appending
+  another version can leave the older driver active.
 - For JDBC connection errors, preserve nonzero vendor codes independently of
   SQLState validation. Never forward unvalidated SQLState or vendor messages.
 
@@ -112,6 +118,7 @@ it never happens again.
 - Keep dbpaw-core independent of Tauri. Run cargo tests for both workspace members so moving a module into the core does not silently drop its tests from CI.
 - Preserve the full driver DDL in the metadata panel and clipboard. A regex ending at the first semicolon can truncate quoted defaults, comments and subsequent index statements.
 - Apply JDBC page offsets once, in SQL or in the cursor fallback. When skipping past the last row, stop after the first false result from ResultSet.next(). Forward-only drivers may reject another call.
+- Signal JDBC shutdown before waiting for the child mutex. An active exchange owns the child and cannot receive pool cancellation once detached.
 - Never replay a JDBC operation after losing the agent response. The database may already have committed the write. Discard that session and reconnect on the next request.
 
 - Decode nullable SQLite JSON columns with `try_get::<Option<String>, _>()` before parsing. Reading SQL NULL as `String` can yield an empty string and break existing connections with JSON EOF errors. Nullable ports also need `Option<i64>` decoding: SQL NULL read as an integer can become `Some(0)` and fail validation even when SSH is disabled.

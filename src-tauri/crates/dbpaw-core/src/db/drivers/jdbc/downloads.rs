@@ -96,13 +96,16 @@ pub(super) async fn maven(
     }
     let name = format!("{}/{path}", repo.directory);
     let target = root.join(&name);
-    if target.is_file() && target.metadata().map_err(io_error)?.len() <= 128 * 1024 * 1024 {
-        let cached = fs::read(&target).map_err(io_error)?;
-        if cached.starts_with(b"PK\x03\x04")
-            && format!("{:x}", sha1::Sha1::digest(&cached)) == expected
-        {
-            atomic_write(&target.with_extension("jar.sha1"), expected.as_bytes())?;
-            return Ok(name);
+    {
+        let _guard = super::uninstall::lock()?;
+        if target.is_file() && target.metadata().map_err(io_error)?.len() <= 128 * 1024 * 1024 {
+            let cached = fs::read(&target).map_err(io_error)?;
+            if cached.starts_with(b"PK\x03\x04")
+                && format!("{:x}", sha1::Sha1::digest(&cached)) == expected
+            {
+                atomic_write(&target.with_extension("jar.sha1"), expected.as_bytes())?;
+                return Ok(name);
+            }
         }
     }
     let data = get(&client, &url, 128 * 1024 * 1024, Phase::Download, report).await?;
@@ -112,6 +115,7 @@ pub(super) async fn maven(
             "Invalid Maven JAR or checksum mismatch",
         ));
     }
+    let _guard = super::uninstall::lock()?;
     atomic_write(&target, &data)?;
     atomic_write(&target.with_extension("jar.sha1"), expected.as_bytes())?;
     Ok(name)

@@ -1,12 +1,19 @@
 use crate::error::AppError;
 use crate::state::AppState;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use tokio::sync::Mutex;
 
-pub(super) type RunningQueryRegistry = HashMap<i64, HashSet<String>>;
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Preparing,
+    Dispatched,
+    Cancelled,
+}
 
-pub(super) fn running_queries() -> &'static Mutex<RunningQueryRegistry> {
+type RunningQueryRegistry = HashMap<i64, HashMap<String, Phase>>;
+
+fn running_queries() -> &'static Mutex<RunningQueryRegistry> {
     static RUNNING_QUERIES: OnceLock<Mutex<RunningQueryRegistry>> = OnceLock::new();
     RUNNING_QUERIES.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -44,6 +51,25 @@ pub(super) async fn execute_cancel_query(
     form: &crate::models::ConnectionForm,
 ) -> Result<bool, AppError> {
     if form.driver == "jdbc" {
+        // A check or reconnect can still be preparing the session. Acknowledge
+        // cancellation only when dispatch is prevented or the driver confirms.
+        {
+            let mut registry = running_queries().lock().await;
+            let Some(phase) = registry
+                .get_mut(&connection_id)
+                .and_then(|ids| ids.get_mut(query_id))
+            else {
+                return Ok(false);
+            };
+            match phase {
+                Phase::Preparing => {
+                    *phase = Phase::Cancelled;
+                    return Ok(true);
+                }
+                Phase::Cancelled => return Ok(false),
+                Phase::Dispatched => {}
+            }
+        }
         let Some(driver) = state
             .pool_manager
             .get_connection(&connection_id.to_string())
@@ -76,10 +102,30 @@ pub(super) async fn execute_cancel_query(
 
 pub(super) async fn register_running_query(connection_id: i64, query_id: &str) -> bool {
     let mut guard = running_queries().lock().await;
-    guard
-        .entry(connection_id)
-        .or_default()
-        .insert(query_id.to_string())
+    let ids = guard.entry(connection_id).or_default();
+    if ids.contains_key(query_id) {
+        return false;
+    }
+    ids.insert(query_id.to_string(), Phase::Preparing);
+    true
+}
+
+pub(super) async fn begin_dispatch(connection_id: i64, query_id: &str) -> Result<(), AppError> {
+    let mut guard = running_queries().lock().await;
+    if let Some(phase) = guard
+        .get_mut(&connection_id)
+        .and_then(|ids| ids.get_mut(query_id))
+    {
+        if *phase != Phase::Cancelled {
+            *phase = Phase::Dispatched;
+            return Ok(());
+        }
+    }
+    Err(AppError::Query {
+        code: crate::error::codes::QUERY_CANCELLED,
+        message: "Query cancelled before dispatch".into(),
+        source: None,
+    })
 }
 
 pub(super) async fn unregister_running_query(connection_id: i64, query_id: &str) {
@@ -96,6 +142,30 @@ pub(super) async fn is_running_query(connection_id: i64, query_id: &str) -> bool
     let guard = running_queries().lock().await;
     guard
         .get(&connection_id)
-        .map(|ids| ids.contains(query_id))
+        .map(|ids| ids.contains_key(query_id))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn jdbc_cancel_during_reconnect_blocks_dispatch() {
+        let id = -124;
+        let state = AppState::new();
+        let form = crate::models::ConnectionForm {
+            driver: "jdbc".into(),
+            ..Default::default()
+        };
+        assert!(register_running_query(id, "pending").await);
+        assert!(execute_cancel_query(&state, id, "pending", &form)
+            .await
+            .unwrap());
+        assert_eq!(
+            begin_dispatch(id, "pending").await.unwrap_err().code(),
+            crate::error::codes::QUERY_CANCELLED
+        );
+        unregister_running_query(id, "pending").await;
+    }
 }

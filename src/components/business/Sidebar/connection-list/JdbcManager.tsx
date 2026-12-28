@@ -20,6 +20,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/errors";
 import jdbcPresets from "@/lib/jdbc-presets.json";
+import { JdbcVersions } from "./JdbcVersions";
+import { withDriverVersion } from "@/lib/connection-form/jdbc-versions";
 import { JdbcCachePicker } from "./JdbcCachePicker";
 import { JdbcProgressLabel } from "./JdbcProgressLabel";
 import type { JdbcProgress } from "@/services/types/jdbc";
@@ -79,6 +81,8 @@ export function JdbcManager({
   const cached = inventory?.cache.find(
     (entry) => entry.coordinate === coordinate.trim(),
   );
+  const selectVersion = (coordinate: string) =>
+    setDraft((prev) => ({ ...prev, coordinate }));
   const saveLabel = !coordinate.trim()
     ? "save"
     : cached
@@ -126,7 +130,7 @@ export function JdbcManager({
     }
   };
   const addJars = (paths: string[]) => {
-    const jars = Array.from(new Set([...profile.jars, ...paths]));
+    const jars = paths.reduce(withDriverVersion, profile.jars);
     setDraft((prev) => ({
       ...prev,
       coordinate: "",
@@ -203,7 +207,7 @@ export function JdbcManager({
           if (!busy) setVisible(next);
         }}
       >
-        <DialogContent
+        {visible && <DialogContent
           className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"
           onKeyDown={(e) => {
             if (e.key === "Enter" && e.target instanceof HTMLInputElement)
@@ -360,12 +364,32 @@ export function JdbcManager({
                     })
                   }
                 />
+                <JdbcVersions
+                  jars={profile.jars}
+                  cache={inventory.cache}
+                  coordinate={coordinate}
+                  onSelect={selectVersion}
+                />
                 <JdbcCachePicker
+                  key={inventory.mirror + ":" + coordinate}
                   cache={inventory.cache}
                   selected={cached?.coordinate ?? ""}
-                  onSelect={(coordinate) =>
-                    setDraft((prev) => ({ ...prev, coordinate }))
+                  onSelect={selectVersion}
+                  inUse={
+                    !!cached &&
+                    (profile.jars.includes(cached.jar) ||
+                      profiles.some((entry) =>
+                        entry.profile.jars.includes(cached.jar),
+                      ))
                   }
+                  onUninstall={() => {
+                    if (!cached) return;
+                    void run("uninstalling", async () => {
+                      await api.uninstall(cached.coordinate, inventory.mirror);
+                      selectVersion("");
+                      setInventory(await api.inventory());
+                    });
+                  }}
                 />
                 <Label htmlFor="jdbc-coordinate">
                   {text(
@@ -514,7 +538,7 @@ export function JdbcManager({
               {error}
             </p>
           )}
-        </DialogContent>
+        </DialogContent>}
       </Dialog>
     </div>
   );

@@ -1,5 +1,6 @@
 export const jdbc = {
   diagnosis: {
+    1020: "JDBC 会话已断开，本次请求未发送。下一次请求会新建连接。重试前请核实事务状态并恢复会话设置。",
     1010: "请在驱动管理中检查驱动类名和依赖 JAR，重新安装缺失的文件。",
     1011: "请在驱动管理中安装 JRE 21，或检查 JAVA_HOME、执行权限和驱动要求的 Java 版本。",
     1012: "请检查数据库主机名、DNS 和 VPN 连接。",
@@ -26,6 +27,16 @@ export const jdbc = {
   restoreMirror: "恢复 Maven Central",
   savingMirror: "正在保存镜像…",
   mirrorCoordinate: "Maven 坐标",
+  disconnect: "断开 JDBC 连接",
+  disconnectWarning: "将关闭 Java 会话，未提交的修改和内存库数据可能丢失。已保存的连接配置会保留。",
+  changeVersion: "切换驱动版本",
+  versionHint: "输入目标 Maven 版本号或选择缓存版本，保存后生效。",
+  versionPreview: "保存时将从 {{from}} 切换到 {{to}}，保留其他依赖。",
+  versionInUse: "已保存的配置或当前草稿正在使用此版本，请先切换版本并保存。",
+  uninstall: "卸载此版本",
+  uninstallConfirm: "从当前仓库的本地缓存删除 {{coordinate}} 及其校验文件？",
+  confirmUninstall: "确认卸载",
+  uninstalling: "正在卸载驱动…",
   cache: "本地驱动缓存",
   pickCache: "选择版本填入 Maven 坐标",
   verifyHint: "使用前会校验 JAR，校验记录缺失或文件损坏时会联网修复。",

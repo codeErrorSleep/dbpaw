@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Unplug,
   Edit3,
   Copy,
   RefreshCw,
@@ -56,6 +57,7 @@ interface InlineContextMenuProps {
   contextMenuDatabaseAdapter: DatasourceTreeAdapter | null;
   onEdit: (connectionId: string) => void;
   onDuplicate: (connectionId: string) => void;
+  onJdbcDisconnect: (connection: Connection) => void;
   onReconnect: (connectionId: string) => void;
   onCreateQuery: (
     connectionId: string | null | undefined,
@@ -86,6 +88,7 @@ export function InlineContextMenu({
   contextMenuDatabaseAdapter,
   onEdit,
   onDuplicate,
+  onJdbcDisconnect,
   onReconnect,
   onCreateQuery,
   onCreateDatabase,
@@ -173,6 +176,18 @@ export function InlineContextMenu({
             <RefreshCw className="w-4 h-4" />
             {t("connection.menu.refresh")}
           </button>
+          {contextMenuConnection?.type === "jdbc" && contextMenuConnection.isConnected && (
+            <button
+              className="w-full px-3 py-2 text-left text-sm hover:bg-accent flex items-center gap-2"
+              onClick={() => {
+                onJdbcDisconnect(contextMenuConnection);
+                onClose();
+              }}
+            >
+              <Unplug className="w-4 h-4" />
+              {t("connection.dialog.jdbc.disconnect")}
+            </button>
+          )}
           <button
             className="w-full px-3 py-2 text-left text-sm hover:bg-accent flex items-center gap-2"
             onClick={() => {

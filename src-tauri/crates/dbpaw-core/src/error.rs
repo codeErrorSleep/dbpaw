@@ -20,6 +20,7 @@ pub mod codes {
     pub const JDBC_TLS: u16 = 1017;
     pub const JDBC_PROFILE: u16 = 1018;
     pub const JDBC_UNKNOWN: u16 = 1019;
+    pub const JDBC_SESSION_LOST: u16 = 1020;
 
     // Query 2xxx
     pub const QUERY_FAILED: u16 = 2001;

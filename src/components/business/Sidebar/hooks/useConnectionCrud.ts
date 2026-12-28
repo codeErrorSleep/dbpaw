@@ -239,6 +239,32 @@ export function useConnectionCrud(params: {
     );
   };
 
+  const handleJdbcDisconnect = async (id: string) => {
+    try {
+      await api.jdbc.disconnect(Number(id));
+      clearConnectionTreeCache(id);
+      setExpandedConnections((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setConnections((prev) =>
+        prev.map((conn) =>
+          conn.id === id
+            ? {
+                ...conn,
+                isConnected: false,
+                connectState: "idle",
+                connectError: undefined,
+              }
+            : conn,
+        ),
+      );
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  };
+
   const handleReconnect = async (connectionId: string) => {
     await connectConnection(connectionId, { resetTree: true });
   };
@@ -309,10 +335,7 @@ export function useConnectionCrud(params: {
       });
       setDeleteTargetConnectionId(null);
     } catch (e) {
-      console.error(
-        "deleteConnection failed",
-        errorMessage(e),
-      );
+      console.error("deleteConnection failed", errorMessage(e));
     } finally {
       setIsDeleting(false);
     }
@@ -331,6 +354,7 @@ export function useConnectionCrud(params: {
     fetchAndSetDatabases,
     clearConnectionTreeCache,
     handleReconnect,
+    handleJdbcDisconnect,
     handleDuplicateConnection,
     handleDeleteConnection,
     buildDuplicateConnectionName,

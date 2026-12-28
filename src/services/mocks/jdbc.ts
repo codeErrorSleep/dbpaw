@@ -38,6 +38,7 @@ export function handleJdbc(
     profile?: JdbcProfile;
     replace?: boolean;
     coordinate?: string;
+    mirror?: string;
     url?: string;
     progress?: JdbcProgressSink;
   } = {},
@@ -46,6 +47,7 @@ export function handleJdbc(
   const jars = repositories.get(data.mirror) ?? new Map<string, string>();
   repositories.set(data.mirror, jars);
   switch (cmd) {
+    case COMMANDS.JDBC_DISCONNECT:
     case COMMANDS.JDBC_APPLY_EDITS:
       return Promise.resolve();
     case COMMANDS.JDBC_SET_MIRROR: {
@@ -61,7 +63,11 @@ export function handleJdbc(
           ? []
           : [...jars.keys()]
               .sort()
-              .map((key) => ({ coordinate: key, bytes: 1048576 })),
+              .map((key) => ({
+                coordinate: key,
+                jar: jars.get(key)!,
+                bytes: 1048576,
+              })),
         cachedJar: jars.get(coordinate ?? "") ?? null,
       });
     case COMMANDS.JDBC_INSTALL_RUNTIME:
@@ -69,14 +75,30 @@ export function handleJdbc(
         data.java = "21.0.10";
         data.managed = true;
       });
+    case COMMANDS.JDBC_UNINSTALL: {
+      const jar = coordinate && jars.get(coordinate);
+      if (
+        !jar ||
+        args.mirror !== data.mirror ||
+        data.profiles.some((p) => p.profile.jars.includes(jar))
+      )
+        return Promise.reject(new Error("Driver unavailable or in use"));
+      jars.delete(coordinate);
+      return Promise.resolve();
+    }
     case COMMANDS.JDBC_DOWNLOAD: {
       if (!coordinate) return Promise.reject(new Error("Missing coordinate"));
+      const [group, artifact, version] = coordinate.split(":");
       const jar =
         (data.mirror === central
           ? "maven/"
           : "mirrors/" + encodeURIComponent(data.mirror) + "/") +
-        coordinate.split(":").join("-") +
-        ".jar";
+        [
+          group.split(".").join("/"),
+          artifact,
+          version,
+          artifact + "-" + version + ".jar",
+        ].join("/");
       if (jars.has(coordinate)) return Promise.resolve(jars.get(coordinate));
       return transfer(args.progress).then(() => {
         jars.set(coordinate, jar);

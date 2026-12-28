@@ -90,6 +90,24 @@ impl PoolManager {
         None
     }
 
+    /// Only the caller that observed the failed session may retire it.
+    pub async fn remove_if_current(&self, id: &str, expected: &Arc<dyn DatabaseDriver>) {
+        let removed = {
+            let mut pools = self.pools.write().await;
+            let key = resolve_key(&pools, id);
+            if !pools
+                .get(key)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.driver, expected))
+            {
+                return;
+            }
+            pools.remove(key)
+        };
+        if let Some(entry) = removed {
+            entry.driver.close().await;
+        }
+    }
+
     /// Establish new connection and cache it. Return existing one if already present.
     pub async fn connect(
         &self,
@@ -253,7 +271,9 @@ impl PoolManager {
             let pools_read = pools.read().await;
             for (key, entry) in pools_read.iter() {
                 if let Ok(last) = entry.last_used.lock() {
-                    if now.duration_since(*last) > idle_timeout {
+                    if !entry.driver.keep_session_when_idle()
+                        && now.duration_since(*last) > idle_timeout
+                    {
                         to_remove.push(key.clone());
                     }
                 }
@@ -266,6 +286,12 @@ impl PoolManager {
                 to_remove
                     .iter()
                     .filter_map(|key| {
+                        let current = pools_write.get(key)?;
+                        if current.driver.keep_session_when_idle()
+                            || current.last_used.lock().ok()?.elapsed() <= idle_timeout
+                        {
+                            return None;
+                        }
                         let entry = pools_write.remove(key)?;
                         tracing::info!(connection_id = %key, "Removing idle connection");
                         Some(entry)
@@ -295,6 +321,13 @@ impl PoolManager {
                 to_remove
                     .iter()
                     .filter_map(|key| {
+                        if pools_write
+                            .get(key)?
+                            .is_healthy
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            return None;
+                        }
                         let entry = pools_write.remove(key)?;
                         tracing::warn!(connection_id = %key, "Removing unhealthy connection");
                         Some(entry)
@@ -307,37 +340,30 @@ impl PoolManager {
         }
     }
 
-    /// Check health of a single connection by executing test_connection
     async fn check_health(&self, key: &str) -> bool {
         let driver = {
             let pools = self.pools.read().await;
-            match pools.get(key) {
-                Some(entry) => entry.driver.clone(),
-                None => return false,
-            }
+            let Some(entry) = pools.get(key) else {
+                return false;
+            };
+            entry.driver.clone()
         };
-
-        match driver.test_connection().await {
-            Ok(_) => true,
-            Err(_) => false,
+        let healthy = driver.keep_alive().await.is_ok();
+        let pools = self.pools.read().await;
+        if let Some(current) = pools.get(key) {
+            if Arc::ptr_eq(&driver, &current.driver) {
+                current
+                    .is_healthy
+                    .store(healthy, std::sync::atomic::Ordering::Relaxed);
+            }
         }
+        healthy
     }
 
-    /// Check health of all connections and update their health status
     async fn check_all_connections_health(&self) {
-        let keys: Vec<String> = {
-            let pools = self.pools.read().await;
-            pools.keys().cloned().collect()
-        };
-
+        let keys: Vec<_> = self.pools.read().await.keys().cloned().collect();
         for key in keys {
-            let is_healthy = self.check_health(&key).await;
-            let pools = self.pools.read().await;
-            if let Some(entry) = pools.get(&key) {
-                entry
-                    .is_healthy
-                    .store(is_healthy, std::sync::atomic::Ordering::Relaxed);
-            }
+            self.check_health(&key).await;
         }
     }
 
@@ -449,9 +475,15 @@ mod tests {
     #[tokio::test]
     async fn fixed_catalog_reuses_and_evicts_one_session() {
         let pool = PoolManager::new(PoolConfig::default());
-        pool.insert_mock_connection("42", Arc::new(MockDriver)).await;
+        pool.insert_mock_connection("42", Arc::new(MockDriver))
+            .await;
         assert!(pool.get_connection("42:TEST").await.is_none());
-        pool.pools.write().await.get_mut("42").unwrap().fixed_catalog = true;
+        pool.pools
+            .write()
+            .await
+            .get_mut("42")
+            .unwrap()
+            .fixed_catalog = true;
         let base = pool.get_connection("42").await.unwrap();
         let scoped = pool.get_connection("42:TEST").await.unwrap();
         assert!(Arc::ptr_eq(&base, &scoped));
@@ -714,20 +746,16 @@ mod tests {
         manager.check_all_connections_health().await;
 
         let pools = manager.pools.read().await;
-        assert!(
-            pools
-                .get("healthy")
-                .unwrap()
-                .is_healthy
-                .load(std::sync::atomic::Ordering::Relaxed)
-        );
-        assert!(
-            !pools
-                .get("unhealthy")
-                .unwrap()
-                .is_healthy
-                .load(std::sync::atomic::Ordering::Relaxed)
-        );
+        assert!(pools
+            .get("healthy")
+            .unwrap()
+            .is_healthy
+            .load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!pools
+            .get("unhealthy")
+            .unwrap()
+            .is_healthy
+            .load(std::sync::atomic::Ordering::Relaxed));
     }
 
     #[tokio::test]

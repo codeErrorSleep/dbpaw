@@ -3,6 +3,29 @@ use dbpaw_core::db::drivers::jdbc::{manager, Profile};
 use tauri::{ipc::Channel, State};
 
 #[tauri::command]
+pub async fn jdbc_disconnect(state: State<'_, AppState>, id: i64) -> Result<(), AppError> {
+    disconnect(&state, id).await
+}
+
+async fn disconnect(state: &AppState, id: i64) -> Result<(), AppError> {
+    let _exclusive = state.session_gate(id).await.write_owned().await;
+    let key = id.to_string();
+    if let Some(driver) = state.pool_manager.get_connection(&key).await {
+        let db = state
+            .local_db
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| AppError::internal("Local DB not initialized"))?;
+        if db.get_connection_by_id(id).await?.db_type != "jdbc" {
+            return Err(AppError::validation("Expected a JDBC connection"));
+        }
+        state.pool_manager.remove_if_current(&key, &driver).await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn jdbc_apply_edits(
     state: State<'_, AppState>,
     id: i64,
@@ -69,6 +92,7 @@ async fn save_profile(
     let connections = references(state, id).await?;
     manager::save(id, profile, replace)?;
     for key in connections {
+        let _exclusive = state.session_gate(key).await.write_owned().await;
         state.pool_manager.remove_by_prefix(&key.to_string()).await;
     }
     Ok(())
@@ -98,6 +122,13 @@ fn reporter(channel: Channel<manager::Progress>) -> impl Fn(manager::Progress) {
 #[tauri::command]
 pub fn jdbc_set_mirror(url: String) -> Result<(), AppError> {
     manager::set_mirror(&url)
+}
+
+#[tauri::command]
+pub async fn jdbc_uninstall(coordinate: String, mirror: String) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || manager::uninstall(&coordinate, &mirror))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?
 }
 
 #[tauri::command]

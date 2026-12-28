@@ -79,7 +79,7 @@ function getErrorCategory(code: number): ParsedError['category'] {
  */
 export function errorMessage(e: unknown): string {
   if (isStructuredError(e)) {
-    if (e.category === "connection" && e.code >= 1010 && e.code <= 1019) {
+    if (e.category === "connection" && e.code >= 1010 && e.code <= 1020) {
       const advice = i18next.isInitialized
         ? i18next.t(`connection.dialog.jdbc.diagnosis.${e.code}`, { defaultValue: e.hint ?? "" })
         : e.hint;

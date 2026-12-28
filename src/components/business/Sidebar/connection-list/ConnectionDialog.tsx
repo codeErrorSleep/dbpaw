@@ -110,7 +110,8 @@ export function ConnectionDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      {/* Unmount the portal even when a background WebView suspends exit animations. */}
+      {open && <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <form onSubmit={onSubmit}>
           <DialogHeader>
             <DialogTitle>
@@ -252,8 +253,8 @@ export function ConnectionDialog({
           <ConnectionDialogFooter
             dialogMode={dialogMode}
             isCreateTypeStep={isCreateTypeStep}
-            requiredOk={requiredOk && !(form.jdbcSetup && isTesting)}
-            testDisabled={!!form.jdbcSetup && (!requiredOk || isConnecting)}
+            requiredOk={requiredOk && !isTesting}
+            testDisabled={isConnecting || isSavingEdit || (!!form.jdbcSetup && !requiredOk)}
             isTesting={isTesting}
             isConnecting={isConnecting}
             isSavingEdit={isSavingEdit}
@@ -263,7 +264,7 @@ export function ConnectionDialog({
             onTestConnection={onTestConnection}
           />
         </form>
-      </DialogContent>
+      </DialogContent>}
     </Dialog>
   );
 }
