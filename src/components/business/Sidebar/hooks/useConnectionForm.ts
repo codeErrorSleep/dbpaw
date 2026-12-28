@@ -213,11 +213,11 @@ export function useConnectionForm(params: {
         text: res.message,
         latency: res.latencyMs,
       });
-    } catch (e: any) {
+    } catch (e) {
       setTestMsg({
         source: setup ? form : undefined,
         ok: false,
-        text: String(e?.message || e),
+        text: errorMessage(e),
       });
     } finally {
       setIsTesting(false);
@@ -249,8 +249,8 @@ export function useConnectionForm(params: {
       setCreateStep("type");
       setForm(buildConnectionFormDefaults(defaultConnectionDriver));
       if (onConnect) onConnect(normalizedForm);
-    } catch (e: any) {
-      setValidationMsg(String(e?.message || e));
+    } catch (e) {
+      setValidationMsg(errorMessage(e));
     } finally {
       setIsConnecting(false);
     }
@@ -278,8 +278,8 @@ export function useConnectionForm(params: {
       setCreateStep("type");
       setEditingConnectionId(null);
       setForm(buildConnectionFormDefaults(defaultConnectionDriver));
-    } catch (e: any) {
-      setValidationMsg(String(e?.message || e));
+    } catch (e) {
+      setValidationMsg(errorMessage(e));
     } finally {
       setIsSavingEdit(false);
     }

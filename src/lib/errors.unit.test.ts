@@ -120,3 +120,25 @@ describe("errorMessage", () => {
     expect(msg).toBe("plain string error");
   });
 });
+
+describe("JDBC connection diagnostics", () => {
+  it("keeps SQLState and displays localized advice for a structured failure", async () => {
+    const { default: i18n } = await import("i18next");
+    const { zh } = await import("./i18n/locales/zh");
+    const { en } = await import("./i18n/locales/en");
+    await i18n.init({
+      lng: "zh",
+      resources: { zh: { translation: zh }, en: { translation: en } },
+    });
+    const error = {
+      category: "connection",
+      code: 1015,
+      message: "SQLState 28000 (0)",
+      hint: "Check login",
+    };
+    expect(errorMessage(error)).toContain("SQLState 28000");
+    expect(errorMessage(error)).toContain("密码");
+    await i18n.changeLanguage("en");
+    expect(errorMessage(error)).toContain("password");
+  });
+});

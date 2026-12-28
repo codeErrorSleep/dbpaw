@@ -1,4 +1,16 @@
 export const jdbc = {
+  diagnosis: {
+    1010: "Check the driver class and all required JARs in Driver Manager. Reinstall missing files.",
+    1011: "Install JRE 21 in Driver Manager or check JAVA_HOME, execute permissions and the driver’s Java requirement.",
+    1012: "Verify the database hostname, DNS and VPN connection.",
+    1013: "Check server availability, firewall, proxy and SSH tunnel settings.",
+    1014: "Check the host, port, database service, firewall, proxy and SSH tunnel.",
+    1015: "Verify the username, password and account login permissions.",
+    1016: "Check the server hostname, certificate chain and trusted CA in the Java trust store.",
+    1017: "Check TLS settings and compatible protocol versions on the driver and server.",
+    1018: "Open Driver Manager and save a profile with a JDBC URL, driver class and JAR.",
+    1019: "Check the JDBC URL, driver compatibility and database server logs.",
+  },
   Dameng: "Dameng",
   KingbaseES: "KingbaseES",
   schema: "Schema (optional)",

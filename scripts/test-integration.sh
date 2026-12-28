@@ -77,6 +77,10 @@ if [[ "${it_db}" == jdbc-h2 ]]; then
   trap 'rm -rf -- "$DBPAW_JDBC_TEST_HOME"' EXIT
   export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
   export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+  agent_dir=src-tauri/crates/dbpaw-core/agent
+  "${JAVA_HOME:+$JAVA_HOME/bin/}javac" --release 17 -proc:none -encoding UTF-8 -d "$DBPAW_JDBC_TEST_HOME" \
+    "$agent_dir/DbPawJdbc.java" "$agent_dir/DiagnosticsProbe.java"
+  "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$DBPAW_JDBC_TEST_HOME" DiagnosticsProbe
   HOME="$DBPAW_JDBC_TEST_HOME" cargo test --locked --manifest-path src-tauri/Cargo.toml \
     --workspace --lib jdbc_h2_ -- --ignored --test-threads=1
   exit 0

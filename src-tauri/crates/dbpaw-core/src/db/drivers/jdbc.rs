@@ -1,7 +1,9 @@
 mod cache;
 mod cancellation;
 mod ddl;
+mod diagnostics;
 mod dialect;
+use diagnostics::Problem;
 #[cfg(test)]
 mod docker_tests;
 mod downloads;
@@ -65,13 +67,12 @@ impl JdbcDriver {
     async fn open(form: &ConnectionForm, root: &Path) -> DriverResult<Self> {
         let id = profile_id(form)?;
         let file = root.join(format!("{id}.json"));
-        let bytes = std::fs::read(&file)
-            .map_err(|_| AppError::validation(format!("Cannot read ~/.dbpaw/jdbc/{id}.json")))?;
-        let mut profile: Profile = serde_json::from_slice(&bytes)
-            .map_err(|_| AppError::validation("Expected JDBC profile with class, url and jars"))?;
+        let bytes = std::fs::read(&file).map_err(|_| Problem::Profile.error(""))?;
+        let mut profile: Profile =
+            serde_json::from_slice(&bytes).map_err(|_| Problem::Profile.error(""))?;
         if !profile.url.starts_with("jdbc:") || profile.class.is_empty() || profile.jars.is_empty()
         {
-            return Err(AppError::validation("Incomplete JDBC profile"));
+            return Err(Problem::Profile.error(""));
         }
         properties::validate(&profile.properties)?;
         let jars = manager::jar_paths(root, &profile)?;
@@ -85,7 +86,7 @@ impl JdbcDriver {
         let cp = std::env::join_paths(std::iter::once(temp.path().to_owned()).chain(jars))
             .map_err(|_| AppError::validation("Invalid JDBC classpath"))?;
         let java = manager::java_path(root);
-        let child = Command::new(java)
+        let child = Command::new(&java)
             .arg("-Xmx256m")
             .arg("--class-path")
             .arg(cp)
@@ -95,9 +96,7 @@ impl JdbcDriver {
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|_| {
-                conn_failed_error(&"Cannot launch Java. Install Java 17+ in the driver manager")
-            })?;
+            .map_err(|_| Problem::Java.error(""))?;
         let driver = Self {
             dialect: profile.sql_dialect(),
             child: Mutex::new(Some(child)),
@@ -115,8 +114,19 @@ impl JdbcDriver {
         }
         let ready = timeout(Duration::from_secs(30), driver.call::<bool>(&config))
             .await
-            .map_err(|_| conn_failed_error(&"JDBC connection timed out"))?
-            .map_err(|e| conn_failed_error(&format!("JDBC connection failed: {}", e.message())))?;
+            .map_err(|_| Problem::Timeout.error(""))?;
+        let ready = match ready {
+            Ok(ready) => ready,
+            Err(e) if e.code() == crate::error::codes::CONN_FAILED => {
+                // An old Java or the macOS Java stub may start but exit before the first frame.
+                return Err(if manager::version(&java).await.is_none() {
+                    Problem::Java.error("")
+                } else {
+                    Problem::Unknown.error("Agent exited before initialization")
+                });
+            }
+            Err(e) => return Err(e),
+        };
         if !ready {
             return Err(conn_failed_error(&"JDBC initialization failed"));
         }
@@ -208,6 +218,11 @@ impl JdbcDriver {
         .map_err(|_| {
             conn_failed_error(&"JDBC agent communication failed. Execution status unknown.")
         })?;
+        if let Some(reason) = value.get("openingFailure") {
+            let problem: Problem =
+                serde_json::from_value(reason.clone()).unwrap_or(Problem::Unknown);
+            return Err(problem.error(value["detail"].as_str().unwrap_or_default()));
+        }
         if let Some(message) = value.get("connectionFailure").and_then(Value::as_str) {
             return Err(conn_failed_error(&format!("JDBC: {message}")));
         }

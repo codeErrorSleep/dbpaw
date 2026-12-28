@@ -104,6 +104,9 @@ it never happens again.
 
 ## Database Drivers
 
+- For JDBC connection errors, preserve nonzero vendor codes independently of
+  SQLState validation. Never forward unvalidated SQLState or vendor messages.
+
 - An SSH listener thread must hold only a weak reference to its shutdown guard. A strong reference prevents the last connection owner from releasing the listener.
 
 - Keep dbpaw-core independent of Tauri. Run cargo tests for both workspace members so moving a module into the core does not silently drop its tests from CI.
@@ -189,6 +192,11 @@ it never happens again.
   development iterations.
 
 ## Release / Packaging
+
+- A packaged macOS updater may relaunch outside a temporary HOME. Verify the
+  running bundle and active profile after restart before interacting with saved
+  connections. Run JDBC H2 command tests via `IT_DB=jdbc-h2` and
+  `scripts/test-integration.sh` so the launcher creates an isolated HOME.
 
 - The Astro site has its own Bun lockfile. Verify `bun run website:build` from a clean checkout without relying on root dependencies or an existing website/node_modules.
 - Rust cache targets are relative to the workspace root. Use `src-tauri -> target` for the default output directory in GitHub Actions.

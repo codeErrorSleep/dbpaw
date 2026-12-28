@@ -1,3 +1,4 @@
+import i18next from "i18next";
 import { toast } from "sonner";
 
 export interface ParsedError {
@@ -78,6 +79,12 @@ function getErrorCategory(code: number): ParsedError['category'] {
  */
 export function errorMessage(e: unknown): string {
   if (isStructuredError(e)) {
+    if (e.category === "connection" && e.code >= 1010 && e.code <= 1019) {
+      const advice = i18next.isInitialized
+        ? i18next.t(`connection.dialog.jdbc.diagnosis.${e.code}`, { defaultValue: e.hint ?? "" })
+        : e.hint;
+      return advice ? `${e.message} — ${advice}` : e.message;
+    }
     return e.message;
   }
   return e instanceof Error ? e.message : String(e);
