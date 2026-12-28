@@ -68,12 +68,11 @@ test.describe("Keyboard Shortcuts", () => {
     await openNewQueryTab(page);
     await typeInEditor(page, "SELECT * FROM users");
 
-    // Editor shortcut: CodeMirror uses its own platform detection → Mod = Meta (Cmd)
-    await page.keyboard.press("Meta+Enter");
+    await page.keyboard.press("ControlOrMeta+Enter");
 
-    await expect(page.getByText("Execution successful")).toBeVisible({
-      timeout: 10_000,
-    });
+    await expect(
+      page.getByRole("cell", { name: "alice@example.com", exact: true }),
+    ).toBeVisible({ timeout: 10_000 });
 
     runtimeErrors.assertClean("Ctrl+Enter 执行查询");
   });

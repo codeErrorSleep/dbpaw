@@ -146,15 +146,22 @@ test.describe("AI Chat", () => {
       await page.getByLabel(/Open conversation history/i).click();
       await expect(page.getByText("Conversation History")).toBeVisible();
 
-      // Count initial conversations
-      const initialCount = await page.getByText(/Generate.*Order|Optimize.*Slow|Explain.*JOIN|Test.*Markdown/i).count();
-
-      // Click delete button on first conversation
-      await page.getByLabel(/Delete conversation/i).first().click();
-
-      // Verify conversation is removed from list
-      const newCount = await page.getByText(/Generate.*Order|Optimize.*Slow|Explain.*JOIN|Test.*Markdown/i).count();
-      expect(newCount).toBeLessThan(initialCount);
+      const history = page
+        .getByRole("dialog")
+        .filter({ hasText: "Conversation History" });
+      const conversations = history.getByRole("button", {
+        name: /^Delete conversation /,
+      });
+      const target = history.getByRole("button", {
+        name: "Delete conversation Generate: Order List SQL",
+        exact: true,
+      });
+      await expect(target).toBeVisible();
+      const initialCount = await conversations.count();
+      await target.click();
+      await expect(target).toHaveCount(0);
+      await expect(conversations).toHaveCount(initialCount - 1);
+      await expect(history).toBeVisible();
 
       runtimeErrors.assertClean("删除对话");
     });

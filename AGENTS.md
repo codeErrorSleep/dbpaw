@@ -151,6 +151,9 @@ it never happens again.
 
 ## Testing
 
+- For sidebar background menus, filter the connection tree to an empty state and right-click the tree itself. Offsets below a named connection can hit another row when fixtures grow.
+- For asynchronous deletion, use retrying assertions on the specific item and remaining list. An immediate count after the click can read the pre-delete render.
+
 - In hook tests, wait for a distinct response value such as a returned cursor or key. An initially false loading flag can pass before the first request starts.
 
 - Use visible, exact connection names in editor setup. Hidden saved-query labels can contain the same connection name in parentheses and intercept a partial text locator.

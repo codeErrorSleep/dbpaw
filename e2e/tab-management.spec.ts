@@ -89,24 +89,23 @@ test.describe("Tab Management", () => {
   test("右键菜单关闭其他标签", async ({ page }) => {
     const runtimeErrors = collectRuntimeErrors(page);
 
-    // Open multiple tabs
-    for (let i = 0; i < 3; i++) {
+    const tabs = page.locator('[data-slot="tabs-list"]').last().getByRole("tab");
+    for (let count = 1; count <= 3; count++) {
       await openNewQueryTab(page);
-      await page.waitForTimeout(300);
+      await expect(tabs).toHaveCount(count);
     }
 
-    // Right-click on first tab in the editor tablist
-    const editorTablist = page.locator('[data-slot="tabs-list"]').last();
-    const firstTab = editorTablist.locator('[data-slot="tabs-trigger"]').first();
-    await firstTab.click({ button: "right" });
+    const firstId = await tabs.first().getAttribute("id");
+    expect(firstId).toBeTruthy();
+    await tabs.first().click({ button: "right" });
+    await page
+      .getByRole("menu")
+      .getByRole("button", { name: "Close Other Tabs" })
+      .click();
 
-    // Click Close Other Tabs (Radix UI renders menu with role="menu")
-    await page.getByRole("menuitem", { name: /Close Other Tabs/ }).click();
-
-    // Verify only one tab remains
-    await expect(editorTablist.locator('[data-slot="tabs-trigger"]')).toHaveCount(1, {
-      timeout: 5_000,
-    });
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toHaveAttribute("id", firstId!);
+    await expect(tabs).toHaveAttribute("aria-selected", "true");
 
     runtimeErrors.assertClean("右键菜单关闭其他标签");
   });
