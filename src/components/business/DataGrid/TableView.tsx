@@ -6,6 +6,7 @@ import { VirtualTableBody } from "./tableView/VirtualTableBody";
 import { ColumnViewBody } from "./tableView/ColumnViewBody";
 import { ComplexValueViewer } from "./ComplexValueViewer";
 import { JdbcSessionBar } from "../Editor/JdbcSessionBar";
+import { useDraftFocus } from "./tableView/hooks/useDraftFocus";
 import { useJdbcRefresh } from "./tableView/hooks/useJdbcRefresh";
 import { TableToolbar } from "./tableView/TableToolbar";
 import { ColumnSearchControl } from "./tableView/ColumnSearchControl";
@@ -392,22 +393,8 @@ export function TableView({
     };
   }, []);
 
-  useEffect(() => {
-    if (!pendingFocusDraftId) return;
-    const selector = `input[data-draft-id="${pendingFocusDraftId}"][data-draft-col-index="0"]`;
-    requestAnimationFrame(() => {
-      const target =
-        containerRef.current?.querySelector<HTMLInputElement>(selector);
-      if (!target) return;
-      target.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "nearest",
-      });
-      target.focus();
-      setPendingFocusDraftId(null);
-    });
-  }, [insertDraftRows, pendingFocusDraftId, setPendingFocusDraftId]);
+  useDraftFocus(containerRef, pendingFocusDraftId, setPendingFocusDraftId,
+    virtualizer, currentData.length + insertDraftRows.length - 1);
 
   useTableHotkeys({
     containerRef,

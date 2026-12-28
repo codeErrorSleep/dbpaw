@@ -630,20 +630,9 @@ test.describe("DataGrid", () => {
       // Click Add row button
       await page.getByLabel("Add row").click();
 
-      // Draft rows are appended after the virtualized data rows.
-      await page
-        .locator("table")
-        .last()
-        .evaluate((table) => {
-          const scroller = table.parentElement;
-          if (!scroller) return;
-          scroller.scrollTop = scroller.scrollHeight;
-          scroller.dispatchEvent(new Event("scroll"));
-        });
-
       // Verify draft row appears with input fields (draft rows have data-draft-id)
       const draftInput = page.locator('input[data-draft-col-index="0"]');
-      await expect(draftInput).toBeVisible();
+      await expect(draftInput).toBeFocused();
 
       // Fill id column (first input in draft row)
       await draftInput.fill("999");
@@ -651,6 +640,8 @@ test.describe("DataGrid", () => {
       // Fill username column (second input)
       const usernameInput = page.locator('input[data-draft-col-index="1"]');
       await usernameInput.fill("draft_user");
+      await expect(draftInput).toHaveValue("999");
+      await expect(usernameInput).toHaveValue("draft_user");
       await page
         .locator('input[data-draft-col-index="2"]')
         .fill("draft@example.com");

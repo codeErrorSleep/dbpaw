@@ -185,6 +185,7 @@ it never happens again.
 - Architecture checks must distinguish the typed `invoke` exported by
   `src/services/api/core.ts` from Tauri's raw invoke. Domain wrappers under
   `src/services/api/` may call the typed wrapper; no other layer may do so.
+- Focus new virtualized draft rows once when their input mounts. Scheduling focus on every draft value change can redirect the next column's input into the first cell.
 - DataGrid editability depends on a separate asynchronous table-metadata
   request. E2E flows that edit cells or add draft rows must wait for the
   relevant control/cell to become enabled, not merely for row data to render.
