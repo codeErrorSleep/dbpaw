@@ -83,6 +83,36 @@ class DbPawJdbc {
         return Map.of("failure", detail);
     }
 
+    // Only allow diagnostic categories and SQL codes across the process boundary.
+    // Exception messages may contain credentials, URLs and connection properties.
+    static Map<String,String> openingFailure(Throwable error) {
+        String state = error instanceof SQLException sql ? Objects.toString(sql.getSQLState(), "") : "";
+        String reason = "unknown";
+        int depth = 0;
+        for (Throwable cause = error; cause != null && depth++ < 16; cause = cause.getCause()) {
+            if (cause instanceof java.security.cert.CertificateException
+                    || cause instanceof java.security.cert.CertPathBuilderException
+                    || cause instanceof java.security.cert.CertPathValidatorException) {
+                reason = "certificate";
+                break;
+            }
+            if (cause instanceof UnsupportedClassVersionError) reason = "java";
+            else if (cause instanceof ClassNotFoundException || cause instanceof LinkageError) reason = "driver";
+            else if (cause instanceof java.net.UnknownHostException) reason = "dns";
+            else if (cause instanceof java.net.SocketTimeoutException || cause instanceof SQLTimeoutException) reason = "timeout";
+            else if (cause instanceof java.net.SocketException && reason.equals("unknown")) reason = "network";
+            else if (cause instanceof SQLInvalidAuthorizationSpecException) reason = "auth";
+            else if (cause instanceof javax.net.ssl.SSLException) reason = "tls";
+        }
+        if (reason.equals("unknown")) {
+            if (state.startsWith("28")) reason = "auth";
+            else if (state.startsWith("08")) reason = "network";
+        }
+        String detail = state.matches("[A-Z0-9]{5}") && error instanceof SQLException sql
+            ? "SQLState " + state + " (" + sql.getErrorCode() + ")" : "";
+        return Map.of("openingFailure", reason, "detail", detail);
+    }
+
     public static void main(String[] args) throws Exception {
         var out = new DataOutputStream(System.out);
         System.setOut(System.err);
@@ -94,6 +124,7 @@ class DbPawJdbc {
         }
         if (!config[2].isEmpty()) props.put("user", config[2]);
         if (!config[3].isEmpty()) props.put("password", config[3]);
+        boolean ready = false;
         try {
             Class.forName(config[0]);
             try (Connection db = DriverManager.getConnection(config[1], props)) {
@@ -101,10 +132,11 @@ class DbPawJdbc {
                 agent.writeUrl = config[1];
                 agent.writeProperties = props;
                 reply(out, true);
+                ready = true;
                 agent.serve(in, out);
             }
-        } catch (Exception e) {
-            reply(out, failure(e));
+        } catch (Exception | LinkageError e) {
+            if (!ready) reply(out, openingFailure(e));
         }
     }
 

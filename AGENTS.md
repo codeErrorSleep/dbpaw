@@ -190,6 +190,11 @@ it never happens again.
 
 ## Release / Packaging
 
+- A packaged macOS updater may relaunch outside a temporary HOME. Verify the
+  running bundle and active profile after restart before interacting with saved
+  connections. Run JDBC H2 command tests via `IT_DB=jdbc-h2` and
+  `scripts/test-integration.sh` so the launcher creates an isolated HOME.
+
 - The Astro site has its own Bun lockfile. Verify `bun run website:build` from a clean checkout without relying on root dependencies or an existing website/node_modules.
 - Rust cache targets are relative to the workspace root. Use `src-tauri -> target` for the default output directory in GitHub Actions.
 

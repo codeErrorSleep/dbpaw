@@ -10,6 +10,17 @@ pub mod codes {
     pub const CONN_TLS_ERROR: u16 = 1004;
     pub const CONN_POOL_ERROR: u16 = 1005;
 
+    pub const JDBC_DRIVER: u16 = 1010;
+    pub const JDBC_JAVA: u16 = 1011;
+    pub const JDBC_DNS: u16 = 1012;
+    pub const JDBC_TIMEOUT: u16 = 1013;
+    pub const JDBC_NETWORK: u16 = 1014;
+    pub const JDBC_AUTH: u16 = 1015;
+    pub const JDBC_CERTIFICATE: u16 = 1016;
+    pub const JDBC_TLS: u16 = 1017;
+    pub const JDBC_PROFILE: u16 = 1018;
+    pub const JDBC_UNKNOWN: u16 = 1019;
+
     // Query 2xxx
     pub const QUERY_FAILED: u16 = 2001;
     pub const QUERY_SYNTAX: u16 = 2002;

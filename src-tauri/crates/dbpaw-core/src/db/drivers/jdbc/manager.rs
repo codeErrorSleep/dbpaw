@@ -37,7 +37,7 @@ pub(super) fn jar_paths(root: &Path, profile: &Profile) -> Result<Vec<PathBuf>, 
             .iter()
             .any(|p| p.extension().is_none_or(|s| s != "jar") || !p.is_file())
     {
-        return Err(AppError::validation("Missing JDBC driver JAR"));
+        return Err(super::Problem::Driver.error("Missing JDBC driver JAR"));
     }
     Ok(jars)
 }
