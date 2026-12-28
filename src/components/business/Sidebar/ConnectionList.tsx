@@ -167,6 +167,7 @@ export function ConnectionList({
     fetchAndSetDatabases,
     clearConnectionTreeCache,
     handleReconnect,
+    handleJdbcDisconnect,
     handleDuplicateConnection,
     handleDeleteConnection,
   } = useConnectionCrud({
@@ -483,6 +484,7 @@ export function ConnectionList({
         onEdit={openEditDialog}
         onDuplicate={handleDuplicateConnection}
         onReconnect={handleReconnect}
+        onJdbcDisconnect={handleJdbcDisconnect}
         onCreateQuery={handleCreateQueryFromContext}
         onCreateDatabase={openCreateDatabaseDialog}
         onDelete={setDeleteTargetConnectionId}

@@ -1,5 +1,6 @@
 export const jdbc = {
   diagnosis: {
+    1020: "Check transaction status and restore session settings before retrying. The next request opens a new connection.",
     1010: "Check the driver class and all required JARs in Driver Manager. Reinstall missing files.",
     1011: "Install JRE 21 in Driver Manager or check JAVA_HOME, execute permissions and the driver’s Java requirement.",
     1012: "Verify the database hostname, DNS and VPN connection.",
@@ -26,6 +27,16 @@ export const jdbc = {
   restoreMirror: "Restore Maven Central",
   savingMirror: "Saving repository…",
   mirrorCoordinate: "Maven coordinate",
+  disconnect: "Disconnect JDBC",
+  disconnectWarning: "This closes the Java session. Uncommitted changes and in-memory data may be lost. The saved connection is kept.",
+  changeVersion: "Change driver version",
+  versionHint: "Enter a Maven version or choose a cached version. Save to apply.",
+  versionPreview: "On save, {{from}} will be replaced by {{to}}. Other dependencies stay in place.",
+  versionInUse: "This version is used by a saved profile or the current draft. Switch versions and save first.",
+  uninstall: "Uninstall version",
+  uninstallConfirm: "Remove {{coordinate}} and its checksum from this repository’s local cache?",
+  confirmUninstall: "Confirm uninstall",
+  uninstalling: "Uninstalling driver…",
   cache: "Local driver cache",
   pickCache: "Choose a version to fill in the coordinate",
   verifyHint: "DbPaw checks the JAR before use. A missing receipt or damaged file requires network access for repair.",

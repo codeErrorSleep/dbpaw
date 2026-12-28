@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 import type { JdbcInventory } from "@/services/types/jdbc";
 
@@ -11,12 +13,17 @@ export function JdbcCachePicker({
   cache,
   selected,
   onSelect,
+  onUninstall,
+  inUse,
 }: {
   cache: JdbcInventory["cache"];
   selected: string;
+  inUse: boolean;
+  onUninstall: () => void;
   onSelect: (coordinate: string) => void;
 }) {
   const { t } = useTranslation();
+  const [confirm, setConfirm] = useState(false);
   if (!cache.length) return null;
   const label = t("connection.dialog.jdbc.cache");
   const total = cache.reduce((sum, item) => sum + item.bytes, 0);
@@ -42,9 +49,52 @@ export function JdbcCachePicker({
         ))}
       </select>
       {selected && (
-        <p className="text-xs text-muted-foreground">
-          {t("connection.dialog.jdbc.verifyHint")}
-        </p>
+        <div className="grid gap-2">
+          <p className="text-xs text-muted-foreground">
+            {t("connection.dialog.jdbc.verifyHint")}
+          </p>
+          {inUse ? (
+            <p className="text-xs">
+              {t("connection.dialog.jdbc.versionInUse")}
+            </p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              {confirm && (
+                <p className="w-full break-all text-xs">
+                  {t("connection.dialog.jdbc.uninstallConfirm", {
+                    coordinate: selected,
+                  })}
+                </p>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant={confirm ? "destructive" : "outline"}
+                onClick={() => {
+                  if (!confirm) return setConfirm(true);
+                  setConfirm(false);
+                  onUninstall();
+                }}
+              >
+                {t(
+                  confirm
+                    ? "connection.dialog.jdbc.confirmUninstall"
+                    : "connection.dialog.jdbc.uninstall",
+                )}
+              </Button>
+              {confirm && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setConfirm(false)}
+                >
+                  {t("common.cancel")}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

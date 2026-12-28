@@ -55,6 +55,8 @@ it never happens again.
 
 ## Frontend / TypeScript
 
+- Connection dialogs must release their portal and overlay on close even when a
+  background WebView pauses CSS animations. Test with paused exit animations.
 - Bind JDBC install approval to the displayed Maven repository. Clear the selected JAR before switching and refresh inventory only after the new setting is saved, so old cache checks cannot re-enable a stale driver.
 
 - Keep frontend helpers compatible with the configured TypeScript library target. Array.at is unavailable here even when the local Bun runtime supports it.
@@ -104,6 +106,10 @@ it never happens again.
 
 ## Database Drivers
 
+- Evict a failed pooled driver only if the pool still contains that instance.
+  Never send pending SQL to a replacement session after losing transaction state.
+- Replace managed JARs by Maven group and artifact in classpath order. Appending
+  another version can leave the older driver active.
 - For JDBC connection errors, preserve nonzero vendor codes independently of
   SQLState validation. Never forward unvalidated SQLState or vendor messages.
 

@@ -13,6 +13,7 @@ pub(super) enum Problem {
     Certificate,
     Tls,
     Profile,
+    Lost,
     Unknown,
 }
 
@@ -28,6 +29,7 @@ impl Problem {
             Self::Certificate => (codes::JDBC_CERTIFICATE, "JDBC TLS certificate validation failed", "Check the server hostname, certificate chain and trusted CA in the Java trust store."),
             Self::Tls => (codes::JDBC_TLS, "JDBC TLS negotiation failed", "Check TLS settings and compatible protocol versions on the driver and server."),
             Self::Profile => (codes::JDBC_PROFILE, "JDBC profile unavailable or incomplete", "Open Driver Manager and save a profile with a JDBC URL, driver class and JAR."),
+            Self::Lost => (codes::JDBC_SESSION_LOST, "JDBC session lost. Request not sent.", "Check transaction status and restore session settings before retrying. The next request opens a new connection."),
             Self::Unknown => (codes::JDBC_UNKNOWN, "JDBC initialization failed", "Check the JDBC URL, driver compatibility and database server logs."),
         };
         let message = if detail.is_empty() {

@@ -14,8 +14,10 @@ pub mod manager;
 mod preset_tests;
 mod properties;
 mod repository;
+mod session;
 mod transport;
 mod tunnel;
+mod uninstall;
 
 use super::{conn_failed_error, DatabaseDriver, DriverCapabilities, DriverResult};
 use crate::{error::AppError, models::*};
@@ -44,6 +46,7 @@ pub struct Profile {
 pub struct JdbcDriver {
     dialect: crate::sql::dialect::SqlDialect,
     child: Mutex<Option<Child>>,
+    session: session::Health,
     queries: cancellation::Queries,
     tunnel: Mutex<Option<crate::network::NetworkTunnel>>,
 }
@@ -100,6 +103,7 @@ impl JdbcDriver {
         let driver = Self {
             dialect: profile.sql_dialect(),
             child: Mutex::new(Some(child)),
+            session: session::Health::default(),
             queries: Default::default(),
             tunnel: Mutex::new(tunnel),
         };
@@ -209,6 +213,9 @@ impl JdbcDriver {
         let mut child = slot
             .take()
             .ok_or_else(|| conn_failed_error(&"JDBC session ended"))?;
+        if fields.first() == Some(&"query") {
+            self.session.note_sql();
+        }
         let value = timeout(
             Duration::from_secs(120),
             Self::exchange(&mut child, fields, request),
@@ -226,6 +233,7 @@ impl JdbcDriver {
         if let Some(message) = value.get("connectionFailure").and_then(Value::as_str) {
             return Err(conn_failed_error(&format!("JDBC: {message}")));
         }
+        self.session.touch();
         *slot = Some(child);
         if value["cancelled"] == true {
             return Err(cancellation::cancelled());
@@ -270,6 +278,22 @@ impl DatabaseDriver for JdbcDriver {
         };
         let (_guard, rx) = self.queries.register(id)?;
         self.call_inner(&["query", &sql, id], Some(rx)).await
+    }
+    fn keep_session_when_idle(&self) -> bool {
+        true
+    }
+    async fn prepare_session(&self) -> DriverResult<bool> {
+        if self.session.probe(self, false).await {
+            return Ok(true);
+        }
+        self.session.on_loss()
+    }
+    async fn keep_alive(&self) -> DriverResult<()> {
+        if self.session.probe(self, true).await || self.session.needs_loss_notice() {
+            // Keep a stateful session's loss marker until checkout can warn the user.
+            return Ok(());
+        }
+        Err(conn_failed_error(&"JDBC keepalive failed"))
     }
     fn can_replay_after_disconnect(&self) -> bool {
         false

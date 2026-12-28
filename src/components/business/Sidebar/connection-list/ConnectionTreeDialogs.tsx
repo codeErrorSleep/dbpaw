@@ -1,3 +1,15 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from "@/components/ui/alert-dialog";
 import { InlineContextMenu, type ContextMenuState } from "./InlineContextMenu";
 import { ConnectionDialogs } from "./ConnectionDialogs";
 import type { Connection, DatabaseInfo, DatasourceTreeAdapter } from "./types";
@@ -13,6 +25,7 @@ interface ConnectionTreeDialogsProps {
   contextMenuDatabaseAdapter: DatasourceTreeAdapter | null;
   onEdit: (id: string) => void;
   onDuplicate: (id: string) => void;
+  onJdbcDisconnect: (id: string) => Promise<void>;
   onReconnect: (id: string) => void;
   onCreateQuery: (
     connectionId: string | null | undefined,
@@ -21,15 +34,9 @@ interface ConnectionTreeDialogsProps {
   onCreateDatabase: (id: string) => void;
   onDelete: (id: string | null) => void;
   supportsCreateDatabaseForDriver: (driver: Driver) => boolean;
-  onRefreshDatabaseTables: (
-    connectionId: string,
-    databaseName: string,
-  ) => void;
+  onRefreshDatabaseTables: (connectionId: string, databaseName: string) => void;
   onDatabaseImport: (connectionId: string, databaseName: string) => void;
-  onDatabaseExport: (
-    connection: Connection,
-    database: DatabaseInfo,
-  ) => void;
+  onDatabaseExport: (connection: Connection, database: DatabaseInfo) => void;
   onCreateTable?: (
     connectionId: number,
     database: string,
@@ -46,9 +53,7 @@ interface ConnectionTreeDialogsProps {
   createDbForm: any;
   setCreateDbForm: (form: any) => void;
   showCreateDbAdvanced: boolean;
-  setShowCreateDbAdvanced: (
-    v: boolean | ((prev: boolean) => boolean),
-  ) => void;
+  setShowCreateDbAdvanced: (v: boolean | ((prev: boolean) => boolean)) => void;
   createDbValidationMsg: string | null;
   isCreatingDatabase: boolean;
   mysqlCharsets: string[];
@@ -97,6 +102,7 @@ export function ConnectionTreeDialogs({
   contextMenuDatabaseAdapter,
   onEdit,
   onDuplicate,
+  onJdbcDisconnect,
   onReconnect,
   onCreateQuery,
   onCreateDatabase,
@@ -153,6 +159,9 @@ export function ConnectionTreeDialogs({
   onDatabaseExportFormatChange,
   onConfirmDatabaseExport,
 }: ConnectionTreeDialogsProps) {
+  const { t } = useTranslation();
+  const [target, setTarget] = useState<Connection | null>(null);
+  const [closing, setClosing] = useState(false);
   return (
     <>
       <InlineContextMenu
@@ -164,6 +173,7 @@ export function ConnectionTreeDialogs({
         onEdit={onEdit}
         onDuplicate={onDuplicate}
         onReconnect={onReconnect}
+        onJdbcDisconnect={setTarget}
         onCreateQuery={onCreateQuery}
         onCreateDatabase={onCreateDatabase}
         onDelete={onDelete}
@@ -173,6 +183,45 @@ export function ConnectionTreeDialogs({
         onDatabaseExport={onDatabaseExport}
         onCreateTable={onCreateTable}
       />
+      {target && (
+        <AlertDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !closing) setTarget(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {t("connection.dialog.jdbc.disconnect")} · {target.name}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("connection.dialog.jdbc.disconnectWarning")}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={closing}>
+                {t("common.cancel")}
+              </AlertDialogCancel>
+              <AlertDialogAction
+                disabled={closing}
+                onClick={async (event) => {
+                  event.preventDefault();
+                  setClosing(true);
+                  try {
+                    await onJdbcDisconnect(target.id);
+                  } finally {
+                    setClosing(false);
+                    setTarget(null);
+                  }
+                }}
+              >
+                {t("connection.dialog.jdbc.disconnect")}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
       <ConnectionDialogs
         createEsIndexDialogOpen={createEsIndexDialogOpen}
         createEsIndexConnectionId={createEsIndexConnectionId}

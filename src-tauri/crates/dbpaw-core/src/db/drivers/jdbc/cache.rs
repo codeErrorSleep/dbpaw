@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 #[derive(Serialize)]
 pub(super) struct Artifact {
     coordinate: String,
+    pub(super) jar: String,
     bytes: u64,
 }
 
@@ -23,7 +24,11 @@ fn artifact(relative: &Path, bytes: u64) -> Option<Artifact> {
     };
     let coordinate = format!("{}:{artifact}:{version}", group.join("."));
     let expected = maven_path(&coordinate).ok()?;
-    (relative == Path::new(&expected)).then_some(Artifact { coordinate, bytes })
+    (relative == Path::new(&expected)).then_some(Artifact {
+        coordinate,
+        bytes,
+        jar: expected,
+    })
 }
 
 pub(super) fn list(base: &Path) -> Vec<Artifact> {

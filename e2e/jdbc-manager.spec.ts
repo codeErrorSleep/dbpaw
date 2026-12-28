@@ -64,7 +64,7 @@ test("manage a JDBC driver from the connection form", async ({ page }) => {
     coordinate!,
   );
   await dialog.getByRole("button", { name: "Verify and add" }).click();
-  await expect(dialog.getByText(/^maven\/org.postgresql/)).toBeVisible();
+  await expect(dialog.getByText(/^maven\/org\/postgresql/)).toBeVisible();
   await expect(dialog.getByLabel("Maven Central coordinate")).toHaveValue("");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.locator("#jdbc-profile")).toHaveValue("");
@@ -113,7 +113,15 @@ test("create from JDBC presets, install once and reuse the cached driver", async
   await expect(
     dialog.getByText("Connection Test Successful", { exact: true }),
   ).toBeHidden();
+  // Simulate WebKit throttling the exit animation in a background window.
+  await page.addStyleTag({
+    content:
+      '[data-state="closed"][data-slot^="dialog-"] { animation-play-state: paused !important; }',
+  });
   await connect.click();
+  await expect(
+    page.locator('[data-slot="dialog-content"], [data-slot="dialog-overlay"]'),
+  ).toHaveCount(0);
   await expect(dialog).toBeHidden();
   await expect(
     page.getByText("Analytics JDBC", { exact: true }).first(),
@@ -176,4 +184,81 @@ test("vendor presets use local options and isolate mirror caches", async ({
   await expect(dialog.getByText(/org.opengauss:opengauss-jdbc/)).toBeVisible();
   await expect(probe).toBeDisabled();
   errors.assertClean("vendor presets");
+});
+
+test("upgrade, roll back and uninstall only an unused JDBC version", async ({
+  page,
+}) => {
+  const errors = collectRuntimeErrors(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "New Connection" }).click();
+  await page.getByText("JDBC", { exact: true }).click();
+  const manage = page.getByRole("button", { name: "Manage drivers" });
+  const dialog = page.getByRole("dialog", { name: "JDBC driver manager" });
+  await manage.click();
+  await dialog.getByRole("button", { name: "Install JRE 21" }).click();
+  await dialog.getByPlaceholder("h2_dev").fill("version_test");
+  const maven = dialog.getByLabel("Maven Central coordinate");
+  await maven.fill("com.h2database:h2:2.2.224");
+  const save = dialog.getByRole("button", { name: "Download and use" });
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await manage.click();
+  const version = dialog.getByLabel("Change driver version");
+  await expect(version).toHaveAttribute("placeholder", "2.2.224");
+  await version.fill("2.3.232");
+  await expect(maven).toHaveValue("com.h2database:h2:2.3.232");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await manage.click();
+  await expect(version).toHaveAttribute("placeholder", "2.3.232");
+  await expect(dialog.getByText(/h2-2.2.224.jar/)).toHaveCount(0);
+  const cache = dialog.getByLabel("Local driver cache");
+  await cache.selectOption("com.h2database:h2:2.2.224");
+  await dialog.getByRole("button", { name: "Verify and use" }).click();
+  await expect(dialog).toBeHidden();
+  await manage.click();
+  await expect(version).toHaveAttribute("placeholder", "2.2.224");
+  await cache.selectOption("com.h2database:h2:2.2.224");
+  const uninstall = dialog.getByRole("button", { name: "Uninstall version" });
+  await expect(uninstall).toHaveCount(0);
+  await expect(dialog.getByText(/used by a saved profile/)).toBeVisible();
+  await cache.selectOption("com.h2database:h2:2.3.232");
+  await uninstall.click();
+  await expect(
+    dialog.getByText(/Remove com.h2database:h2:2.3.232/),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Confirm uninstall" }).click();
+  await expect(cache.locator("option")).toHaveCount(2);
+  await expect(version).toHaveAttribute("placeholder", "2.2.224");
+  errors.assertClean("JDBC version management");
+});
+
+test("disconnect JDBC explicitly and reconnect without deleting the profile", async ({
+  page,
+}) => {
+  const errors = collectRuntimeErrors(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "New Connection" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "H2 · JDBC" }).click();
+  await dialog.locator("#name").fill("H2 session");
+  await dialog
+    .getByRole("button", { name: "Install missing components" })
+    .click();
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const connection = page.getByText("H2 session", { exact: true }).first();
+  await connection.dblclick();
+  const catalog = page.getByText("testdb", { exact: true }).first();
+  await expect(catalog).toBeVisible();
+  await connection.click({ button: "right" });
+  await page.getByRole("button", { name: "Disconnect JDBC" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("in-memory data");
+  await confirm.getByRole("button", { name: "Disconnect JDBC" }).click();
+  await expect(catalog).toBeHidden();
+  await connection.dblclick();
+  await expect(catalog).toBeVisible();
+  errors.assertClean("JDBC disconnect");
 });

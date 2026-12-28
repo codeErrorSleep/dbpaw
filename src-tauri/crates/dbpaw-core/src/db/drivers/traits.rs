@@ -30,6 +30,20 @@ pub trait DatabaseDriver: Send + Sync {
         crate::sql::dialect::SqlDialect::Generic
     }
 
+    /// A persistent session may own temporary tables or a transaction.
+    fn keep_session_when_idle(&self) -> bool {
+        false
+    }
+
+    /// Check before dispatch. False allows a new session, an error stops this request.
+    async fn prepare_session(&self) -> DriverResult<bool> {
+        Ok(true)
+    }
+
+    async fn keep_alive(&self) -> DriverResult<()> {
+        self.test_connection().await
+    }
+
     fn can_replay_after_disconnect(&self) -> bool {
         true
     }

@@ -93,7 +93,13 @@ async fn ensure_connection_with_db_inner(
                 )));
             }
         }
-        return Ok(driver);
+        match driver.prepare_session().await {
+            Ok(true) => return Ok(driver),
+            status => {
+                state.pool_manager.remove_if_current(&key, &driver).await;
+                status?;
+            }
+        }
     }
 
     let local_db = {
@@ -121,7 +127,7 @@ async fn execute_with_retry_core<T, E, Ensure, EnsureFut, Remove, RemoveFut, Tas
 where
     Ensure: FnMut() -> EnsureFut,
     EnsureFut: std::future::Future<Output = Result<Arc<dyn DatabaseDriver>, AppError>>,
-    Remove: FnMut() -> RemoveFut,
+    Remove: FnMut(Arc<dyn DatabaseDriver>) -> RemoveFut,
     RemoveFut: std::future::Future<Output = ()>,
     Task: Fn(Arc<dyn DatabaseDriver>) -> TaskFut,
     TaskFut: std::future::Future<Output = Result<T, E>>,
@@ -134,13 +140,13 @@ where
             let err = e.into();
             if !driver.can_replay_after_disconnect() {
                 if matches!(err, AppError::ConnectionFailed { .. }) {
-                    remove().await;
+                    remove(driver).await;
                 }
                 return Err(err);
             }
             if is_connection_error(&err.to_string()) {
                 tracing::warn!("Connection error detected, retrying");
-                remove().await;
+                remove(driver).await;
                 let driver = ensure().await?;
                 task(driver).await.map_err(|e| {
                     let err = e.into();
@@ -197,7 +203,10 @@ where
     let key = connection_pool_key(id, &database);
     execute_with_retry_core(
         || ensure_connection_with_db_from_app_state(state, id, database.clone()),
-        || state.pool_manager.remove(&key),
+        |driver| {
+            let key = &key;
+            async move { state.pool_manager.remove_if_current(key, &driver).await }
+        },
         task,
     )
     .await
@@ -223,8 +232,8 @@ mod tests {
         QueryResult, SchemaOverview, TableDataResponse, TableInfo, TableMetadata, TableStructure,
     };
     use async_trait::async_trait;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     struct MockDriver(bool);
 
@@ -307,7 +316,7 @@ mod tests {
         let removals = AtomicUsize::new(0);
         let result: Result<(), AppError> = execute_with_retry_core(
             || async { Ok(Arc::new(MockDriver(false)) as Arc<dyn DatabaseDriver>) },
-            || async {
+            |_| async {
                 removals.fetch_add(1, Ordering::SeqCst);
             },
             |_| async {
@@ -342,7 +351,7 @@ mod tests {
                     Ok(ensure_driver)
                 }
             },
-            move || {
+            move |_| {
                 let remove_calls_c = remove_calls_c.clone();
                 async move {
                     remove_calls_c.fetch_add(1, Ordering::SeqCst);
@@ -391,7 +400,7 @@ mod tests {
                     Ok(ensure_driver)
                 }
             },
-            move || {
+            move |_| {
                 let remove_calls_c = remove_calls_c.clone();
                 async move {
                     remove_calls_c.fetch_add(1, Ordering::SeqCst);

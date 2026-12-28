@@ -183,7 +183,7 @@ export function useConnectionForm(params: {
   };
 
   const handleTestConnection = async () => {
-    if (setup && (isTesting || isConnecting)) return;
+    if (isTesting || isConnecting) return;
     try {
       setValidationMsg(null);
       const fieldValidationError = getFirstValidationMessage();
@@ -225,7 +225,7 @@ export function useConnectionForm(params: {
   };
 
   const handleConnect = async () => {
-    if (setup && (isTesting || isConnecting)) return;
+    if (isTesting || isConnecting) return;
     if (!requiredOk) {
       setValidationMsg(getFirstValidationMessage());
       return;
@@ -245,9 +245,7 @@ export function useConnectionForm(params: {
         mapSavedConnection(res, t("common.unknown")),
         ...prev,
       ]);
-      setIsDialogOpen(false);
-      setCreateStep("type");
-      setForm(buildConnectionFormDefaults(defaultConnectionDriver));
+      closeConnectionDialog();
       if (onConnect) onConnect(normalizedForm);
     } catch (e) {
       setValidationMsg(errorMessage(e));

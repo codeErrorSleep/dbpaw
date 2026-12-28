@@ -206,3 +206,52 @@ async fn jdbc_h2_cancel_active_and_queued_queries() {
         .unwrap();
     remove_profile(&state, "cancel").await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "IT_DB=jdbc-h2 with a temporary HOME and H2_JAR"]
+async fn jdbc_h2_session_recovery_before_dispatch_never_replays_sql() {
+    let (home, form, profile) = fixture("recovery");
+    let state = AppState::new();
+    let db = LocalDb::init_with_app_dir(&home.join("recovery-local"))
+        .await
+        .unwrap();
+    *state.local_db.lock().await = Some(Arc::new(db));
+    save_profile(&state, "recovery", profile, false)
+        .await
+        .unwrap();
+    let id = connection::create_connection_direct(&state, form)
+        .await
+        .unwrap()
+        .id;
+    let key = id.to_string();
+    let catalog = || connection::list_databases_by_id_direct(&state, id);
+    catalog().await.unwrap();
+    let old = state.pool_manager.get_connection(&key).await.unwrap();
+    old.close().await;
+    let (a, b) = tokio::join!(catalog(), catalog());
+    assert_eq!(a.unwrap(), ["RECOVERY"]);
+    assert_eq!(b.unwrap(), ["RECOVERY"]);
+    let live = state.pool_manager.get_connection(&key).await.unwrap();
+    assert!(!Arc::ptr_eq(&old, &live));
+    state.pool_manager.remove_if_current(&key, &old).await;
+    assert!(Arc::ptr_eq(
+        &live,
+        &state.pool_manager.get_connection(&key).await.unwrap()
+    ));
+    let execute =
+        |sql: &str| query::execute_query_by_id_direct(&state, id, sql.into(), None, None, None);
+    execute("CREATE TABLE probe (id INT)").await.unwrap();
+    live.keep_alive().await.unwrap();
+    execute("SELECT * FROM probe").await.unwrap();
+    execute("SET AUTOCOMMIT FALSE").await.unwrap();
+    live.close().await;
+    live.keep_alive().await.unwrap();
+    let error = execute("COMMIT").await.err().unwrap();
+    assert_eq!(error.code(), dbpaw_core::error::codes::JDBC_SESSION_LOST);
+    assert!(state.pool_manager.get_connection(&key).await.is_none());
+    execute("SELECT 'fresh' AS LABEL").await.unwrap();
+    disconnect(&state, id).await.unwrap();
+    assert!(state.pool_manager.get_connection(&key).await.is_none());
+    assert_eq!(catalog().await.unwrap(), ["RECOVERY"]);
+    state.pool_manager.close_all().await;
+}

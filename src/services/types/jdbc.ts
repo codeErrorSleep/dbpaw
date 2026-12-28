@@ -11,7 +11,7 @@ export interface JdbcEntry {
 }
 export interface JdbcInventory {
   mirror: string;
-  cache: { coordinate: string; bytes: number }[];
+  cache: { coordinate: string; jar: string; bytes: number }[];
   cachedJar?: string | null;
   profiles: JdbcEntry[];
   invalid: string[];
