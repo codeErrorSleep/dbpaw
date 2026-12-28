@@ -13,7 +13,16 @@ class DiagnosticsProbe {
         }
     }
 
+    static void checkDetail(String state, int code, String expected) {
+        var result = DbPawJdbc.openingFailure(new SQLException("secret", state, code));
+        if (!expected.equals(result.get("detail"))) throw new AssertionError(result);
+    }
+
     public static void main(String[] args) {
+        checkDetail(null, 1017, "Vendor code 1017");
+        checkDetail("bad-secret", -42, "Vendor code -42");
+        checkDetail("", 0, "");
+        checkDetail("28000", 1045, "SQLState 28000 (1045)");
         check("dns", new SQLException("secret", "08001", new UnknownHostException("secret")));
         check("network", new SQLException("secret", "08S01"));
         check("timeout", new SQLException("secret", "08001", new SocketTimeoutException("secret")));

@@ -104,6 +104,9 @@ it never happens again.
 
 ## Database Drivers
 
+- For JDBC connection errors, preserve nonzero vendor codes independently of
+  SQLState validation. Never forward unvalidated SQLState or vendor messages.
+
 - An SSH listener thread must hold only a weak reference to its shutdown guard. A strong reference prevents the last connection owner from releasing the listener.
 
 - Keep dbpaw-core independent of Tauri. Run cargo tests for both workspace members so moving a module into the core does not silently drop its tests from CI.

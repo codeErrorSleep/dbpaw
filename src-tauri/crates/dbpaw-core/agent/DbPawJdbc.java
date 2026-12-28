@@ -108,8 +108,15 @@ class DbPawJdbc {
             if (state.startsWith("28")) reason = "auth";
             else if (state.startsWith("08")) reason = "network";
         }
-        String detail = state.matches("[A-Z0-9]{5}") && error instanceof SQLException sql
-            ? "SQLState " + state + " (" + sql.getErrorCode() + ")" : "";
+        String detail = "";
+        if (error instanceof SQLException sql) {
+            int code = sql.getErrorCode();
+            if (state.matches("[A-Z0-9]{5}")) {
+                detail = "SQLState " + state + " (" + code + ")";
+            } else if (code != 0) {
+                detail = "Vendor code " + code;
+            }
+        }
         return Map.of("openingFailure", reason, "detail", detail);
     }
 
