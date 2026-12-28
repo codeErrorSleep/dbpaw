@@ -38,9 +38,10 @@ export function JdbcVersions({
             placeholder={version}
             value={pending}
             disabled={!!coordinate && !coordinate.startsWith(prefix)}
-            onChange={(e) =>
-              onSelect(e.target.value ? prefix + e.target.value.trim() : "")
-            }
+            onChange={(e) => {
+              const version = e.target.value.trim();
+              onSelect(version ? prefix + version : "");
+            }}
           />
         </label>
         <datalist id={list}>

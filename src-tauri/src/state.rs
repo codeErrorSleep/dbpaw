@@ -1,12 +1,14 @@
 use crate::datasources::redis::RedisConnectionCache;
 use crate::db::local::LocalDb;
 use crate::db::pool_manager::{PoolConfig, PoolManager};
+use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 pub struct AppState {
     pub local_db: Mutex<Option<Arc<LocalDb>>>,
     pub pool_manager: Arc<PoolManager>,
+    session_gates: Mutex<HashMap<i64, Arc<RwLock<()>>>>,
     pub redis_cache: Mutex<RedisConnectionCache>,
     pub mcp_process: Mutex<Option<tokio::process::Child>>,
     pub log_reload_handle: Mutex<Option<crate::log::LogReloadHandle>>,
@@ -15,9 +17,21 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Coordinate session establishment and explicit disconnect per saved ID.
+    /// Never hold a gate during SQL execution or cancellation.
+    pub(crate) async fn session_gate(&self, id: i64) -> Arc<RwLock<()>> {
+        self.session_gates
+            .lock()
+            .await
+            .entry(id)
+            .or_default()
+            .clone()
+    }
+
     pub fn new() -> Self {
         Self {
             local_db: Mutex::new(None),
+            session_gates: Mutex::new(HashMap::new()),
             pool_manager: Arc::new(PoolManager::new(PoolConfig::default())),
             redis_cache: Mutex::new(RedisConnectionCache::new()),
             mcp_process: Mutex::new(None),

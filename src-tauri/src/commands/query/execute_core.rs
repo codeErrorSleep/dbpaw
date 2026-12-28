@@ -48,11 +48,15 @@ pub(super) async fn execute_query_core(
         ));
     }
 
+    let jdbc = driver.as_deref() == Some("jdbc");
     let result =
         super::super::execute_with_retry_from_app_state(state, id, database.clone(), |driver| {
             let query_clone = guarded_query.clone();
             let query_id_clone = query_id.clone();
             async move {
+                if jdbc {
+                    super::running_queries::begin_dispatch(id, &query_id_clone).await?;
+                }
                 driver
                     .execute_query_with_id(
                         query_clone,

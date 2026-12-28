@@ -199,6 +199,9 @@ test("upgrade, roll back and uninstall only an unused JDBC version", async ({
   await dialog.getByRole("button", { name: "Install JRE 21" }).click();
   await dialog.getByPlaceholder("h2_dev").fill("version_test");
   const maven = dialog.getByLabel("Maven Central coordinate");
+  await page.addStyleTag({
+    content: '[data-state="closed"][data-slot^="dialog-"] { animation-play-state: paused !important; }',
+  });
   await maven.fill("com.h2database:h2:2.2.224");
   const save = dialog.getByRole("button", { name: "Download and use" });
   await save.click();
@@ -206,6 +209,8 @@ test("upgrade, roll back and uninstall only an unused JDBC version", async ({
   await manage.click();
   const version = dialog.getByLabel("Change driver version");
   await expect(version).toHaveAttribute("placeholder", "2.2.224");
+  await version.fill(" ");
+  await expect(maven).toHaveValue("");
   await version.fill("2.3.232");
   await expect(maven).toHaveValue("com.h2database:h2:2.3.232");
   await save.click();

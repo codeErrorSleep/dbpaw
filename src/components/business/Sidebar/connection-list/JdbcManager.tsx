@@ -207,7 +207,7 @@ export function JdbcManager({
           if (!busy) setVisible(next);
         }}
       >
-        <DialogContent
+        {visible && <DialogContent
           className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"
           onKeyDown={(e) => {
             if (e.key === "Enter" && e.target instanceof HTMLInputElement)
@@ -538,7 +538,7 @@ export function JdbcManager({
               {error}
             </p>
           )}
-        </DialogContent>
+        </DialogContent>}
       </Dialog>
     </div>
   );

@@ -8,6 +8,7 @@ pub async fn jdbc_disconnect(state: State<'_, AppState>, id: i64) -> Result<(), 
 }
 
 async fn disconnect(state: &AppState, id: i64) -> Result<(), AppError> {
+    let _exclusive = state.session_gate(id).await.write_owned().await;
     let key = id.to_string();
     if let Some(driver) = state.pool_manager.get_connection(&key).await {
         let db = state
@@ -91,6 +92,7 @@ async fn save_profile(
     let connections = references(state, id).await?;
     manager::save(id, profile, replace)?;
     for key in connections {
+        let _exclusive = state.session_gate(key).await.write_owned().await;
         state.pool_manager.remove_by_prefix(&key.to_string()).await;
     }
     Ok(())

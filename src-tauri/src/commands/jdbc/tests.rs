@@ -250,7 +250,16 @@ async fn jdbc_h2_session_recovery_before_dispatch_never_replays_sql() {
     assert_eq!(error.code(), dbpaw_core::error::codes::JDBC_SESSION_LOST);
     assert!(state.pool_manager.get_connection(&key).await.is_none());
     execute("SELECT 'fresh' AS LABEL").await.unwrap();
-    disconnect(&state, id).await.unwrap();
+    let checkout = state.session_gate(id).await.read_owned().await;
+    let closing = disconnect(&state, id);
+    tokio::pin!(closing);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(30), &mut closing)
+            .await
+            .is_err()
+    );
+    drop(checkout);
+    closing.await.unwrap();
     assert!(state.pool_manager.get_connection(&key).await.is_none());
     assert_eq!(catalog().await.unwrap(), ["RECOVERY"]);
     state.pool_manager.close_all().await;

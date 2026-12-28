@@ -76,6 +76,7 @@ async fn ensure_connection_with_db_inner(
     id: i64,
     database: Option<String>,
 ) -> Result<Arc<dyn DatabaseDriver>, AppError> {
+    let _checkout = state.session_gate(id).await.read_owned().await;
     let key = connection_pool_key(id, &database);
 
     if let Some(driver) = state.pool_manager.get_connection(&key).await {

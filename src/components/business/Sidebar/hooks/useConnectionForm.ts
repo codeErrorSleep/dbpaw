@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { api, isTauri } from "@/services/api";
 import type { ConnectionForm, Driver } from "@/services/api";
 import { toast } from "sonner";
@@ -43,6 +43,7 @@ export function useConnectionForm(params: {
   const [editingConnectionId, setEditingConnectionId] = useState<string | null>(
     null,
   );
+  const generation = useRef(0);
   const [isTesting, setIsTesting] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -183,7 +184,8 @@ export function useConnectionForm(params: {
   };
 
   const handleTestConnection = async () => {
-    if (isTesting || isConnecting) return;
+    if (isTesting || isConnecting || isSavingEdit) return;
+    const current = generation.current;
     try {
       setValidationMsg(null);
       const fieldValidationError = getFirstValidationMessage();
@@ -207,6 +209,7 @@ export function useConnectionForm(params: {
           : await withJdbcProfile(normalizedForm, profile, "test", () =>
               api.connections.testEphemeral(normalizedForm),
             );
+      if (current !== generation.current) return;
       setTestMsg({
         source: setup ? form : undefined,
         ok: res.success,
@@ -214,18 +217,20 @@ export function useConnectionForm(params: {
         latency: res.latencyMs,
       });
     } catch (e) {
+      if (current !== generation.current) return;
       setTestMsg({
         source: setup ? form : undefined,
         ok: false,
         text: errorMessage(e),
       });
     } finally {
-      setIsTesting(false);
+      if (current === generation.current) setIsTesting(false);
     }
   };
 
   const handleConnect = async () => {
-    if (isTesting || isConnecting) return;
+    if (isTesting || isConnecting || isSavingEdit) return;
+    const current = generation.current;
     if (!requiredOk) {
       setValidationMsg(getFirstValidationMessage());
       return;
@@ -245,17 +250,19 @@ export function useConnectionForm(params: {
         mapSavedConnection(res, t("common.unknown")),
         ...prev,
       ]);
+      if (current !== generation.current) return;
       closeConnectionDialog();
       if (onConnect) onConnect(normalizedForm);
     } catch (e) {
-      setValidationMsg(errorMessage(e));
+      if (current === generation.current) setValidationMsg(errorMessage(e));
     } finally {
-      setIsConnecting(false);
+      if (current === generation.current) setIsConnecting(false);
     }
   };
 
   const handleSaveEdit = async () => {
-    if (!editingConnectionId) return;
+    if (!editingConnectionId || isTesting || isSavingEdit) return;
+    const current = generation.current;
     if (!requiredOk) {
       setValidationMsg(getFirstValidationMessage());
       return;
@@ -271,15 +278,11 @@ export function useConnectionForm(params: {
     try {
       await api.connections.update(Number(editingConnectionId), normalizedForm);
       await fetchConnections();
-      setIsDialogOpen(false);
-      setDialogMode("create");
-      setCreateStep("type");
-      setEditingConnectionId(null);
-      setForm(buildConnectionFormDefaults(defaultConnectionDriver));
+      if (current === generation.current) closeConnectionDialog();
     } catch (e) {
-      setValidationMsg(errorMessage(e));
+      if (current === generation.current) setValidationMsg(errorMessage(e));
     } finally {
-      setIsSavingEdit(false);
+      if (current === generation.current) setIsSavingEdit(false);
     }
   };
 
@@ -293,6 +296,11 @@ export function useConnectionForm(params: {
   };
 
   const resetConnectionDialogFeedback = () => {
+    // Late results from a previous dialog must not close or block a new form.
+    generation.current += 1;
+    setIsTesting(false);
+    setIsConnecting(false);
+    setIsSavingEdit(false);
     setValidationMsg(null);
     setTestMsg(null);
   };
