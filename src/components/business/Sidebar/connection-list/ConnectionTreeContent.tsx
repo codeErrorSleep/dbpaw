@@ -274,6 +274,7 @@ export function ConnectionTreeContent(props: ConnectionTreeContentProps) {
     >
       {({ onContextMenu }) => (
         <div
+          data-testid="connection-tree"
           className="flex-1 overflow-auto"
           onClick={() =>
             onContextMenuChange((prev) => ({ ...prev, visible: false }))

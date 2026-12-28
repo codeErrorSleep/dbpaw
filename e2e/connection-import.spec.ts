@@ -1,17 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { collectRuntimeErrors } from "./runtime-errors";
 
-async function openSidebarContextMenu(page: import("@playwright/test").Page) {
-  const lastConnection = page.getByText("Elasticsearch Dev").first();
-  await lastConnection.scrollIntoViewIfNeeded();
-  const box = await lastConnection.boundingBox();
-  if (box) {
-    await page.mouse.click(
-      box.x + box.width / 2,
-      box.y + box.height + 20,
-      { button: "right" },
-    );
-  }
+async function openImportDialog(page: Page) {
+  // Filter out all rows so the right-click targets the tree background.
+  const tree = page.getByTestId("connection-tree");
+  await page.getByPlaceholder("Find tables...").fill("__no_matching_connection__");
+  await expect(tree).toBeEmpty();
+  await tree.click({ button: "right" });
+  await page.getByRole("button", { name: "Import Connections" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Import Database Connections" }),
+  ).toBeVisible();
 }
 
 test.describe("Connection Import", () => {
@@ -25,16 +24,7 @@ test.describe("Connection Import", () => {
   test("import dialog shows correct options", async ({ page }) => {
     const runtimeErrors = collectRuntimeErrors(page);
 
-    await openSidebarContextMenu(page);
-
-    // Click Import Connections
-    const contextMenu = page.locator(".fixed.z-50");
-    await expect(contextMenu).toBeVisible();
-    await contextMenu.getByRole("button", { name: "Import Connections" }).click();
-
-    // Verify dialog opens with correct title
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await expect(page.getByText("Import Database Connections")).toBeVisible();
+    await openImportDialog(page);
 
     // Verify Navicat option
     await expect(page.getByText("Navicat")).toBeVisible();
@@ -59,15 +49,7 @@ test.describe("Connection Import", () => {
   test("navicat import shows desktop only toast", async ({ page }) => {
     const runtimeErrors = collectRuntimeErrors(page);
 
-    await openSidebarContextMenu(page);
-
-    // Click Import Connections
-    const contextMenu = page.locator(".fixed.z-50");
-    await expect(contextMenu).toBeVisible();
-    await contextMenu.getByRole("button", { name: "Import Connections" }).click();
-
-    // Verify dialog opens
-    await expect(page.getByRole("dialog")).toBeVisible();
+    await openImportDialog(page);
 
     // Click Navicat button
     await page.getByText("Navicat", { exact: true }).click();
@@ -83,15 +65,7 @@ test.describe("Connection Import", () => {
   test("dbeaver import shows desktop only toast", async ({ page }) => {
     const runtimeErrors = collectRuntimeErrors(page);
 
-    await openSidebarContextMenu(page);
-
-    // Click Import Connections
-    const contextMenu = page.locator(".fixed.z-50");
-    await expect(contextMenu).toBeVisible();
-    await contextMenu.getByRole("button", { name: "Import Connections" }).click();
-
-    // Verify dialog opens
-    await expect(page.getByRole("dialog")).toBeVisible();
+    await openImportDialog(page);
 
     // Click DBeaver button
     await page.getByText("DBeaver", { exact: true }).click();
