@@ -154,7 +154,7 @@ class DbPawJdbc {
     private Statement activeStatement;
     private boolean cancelRequested;
     private int querySeconds;
-    private boolean timeoutConfigured;
+    private Integer originalQuerySeconds;
 
     boolean control(String action, String value) throws SQLException {
         switch (action) {
@@ -163,9 +163,9 @@ class DbPawJdbc {
                 // Reset drivers that apply a statement timeout to the whole session.
                 int seconds = Integer.parseInt(value);
                 try (var probe = db.createStatement()) {
-                    probe.setQueryTimeout(seconds);
+                    if (originalQuerySeconds == null) originalQuerySeconds = probe.getQueryTimeout();
+                    probe.setQueryTimeout(seconds == 0 ? originalQuerySeconds : seconds);
                 }
-                timeoutConfigured = true;
                 querySeconds = seconds;
                 break;
             case "manual":
@@ -227,6 +227,17 @@ class DbPawJdbc {
                         }
                     }
                     try {
+                        // Even a failed batch can change JDBC mode before the failing statement.
+                        if (("query".equals(req[0]) || "control".equals(req[0]))
+                                && result instanceof Map<?,?> fields) {
+                            var response = new HashMap<Object,Object>(fields);
+                            try {
+                                response.put("jdbcAutoCommit", db.getAutoCommit());
+                                result = response;
+                            } catch (SQLException | RuntimeException unavailable) {
+                                result = Map.of("connectionFailure", "Cannot verify JDBC transaction mode. Execution status unknown.");
+                            }
+                        }
                         reply(out, result);
                     } catch (IOException e) {
                         System.exit(1);
@@ -686,7 +697,7 @@ class DbPawJdbc {
                 if (cancelRequested) return Map.of("cancelled", true);
                 activeStatement = st;
             }
-            if (timeoutConfigured) st.setQueryTimeout(querySeconds);
+            if (querySeconds > 0) st.setQueryTimeout(querySeconds);
             if (!st.execute(sql)) {
                 result = new HashMap<>();
                 result.put("columns", List.of());
@@ -698,7 +709,6 @@ class DbPawJdbc {
                 if (result.containsKey("failure")) return result;
             }
         }
-        result.put("jdbcAutoCommit", db.getAutoCommit());
         result.put("timeTakenMs", (System.nanoTime()-start)/1000000);
         return result;
     }

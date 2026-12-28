@@ -13,6 +13,11 @@ import type {
 
 const sessions = new Map<string, JdbcSession>();
 let revision = 0;
+export function advanceJdbcRevision(id: number) {
+  const session = sessions.get(String(id));
+  if (session) sessions.set(String(id), { ...session, revision: String(++revision) });
+}
+
 const repositories = new Map<string, Map<string, string>>();
 const data: JdbcInventory = {
   mirror: central,

@@ -8,13 +8,17 @@ use crate::{
 use std::{env, fs, path::PathBuf, sync::Arc};
 
 fn fixture(name: &str) -> (PathBuf, ConnectionForm, Profile) {
+    fixture_with_options(name, "")
+}
+
+fn fixture_with_options(name: &str, options: &str) -> (PathBuf, ConnectionForm, Profile) {
     assert_eq!(env::var("IT_DB").as_deref(), Ok("jdbc-h2"));
     let home = PathBuf::from(env::var_os("DBPAW_JDBC_TEST_HOME").unwrap());
     assert_eq!(manager::root().unwrap(), home.join(".dbpaw/jdbc"));
     let jar = fs::canonicalize(env::var_os("H2_JAR").unwrap()).unwrap();
     let profile = serde_json::from_value(serde_json::json!({
         "class": "org.h2.Driver",
-        "url": format!("jdbc:h2:mem:{name}"),
+        "url": format!("jdbc:h2:mem:{name}{options}"),
         "jars": [jar],
     }))
     .unwrap();
@@ -288,7 +292,7 @@ async fn jdbc_h2_session_recovery_before_dispatch_never_replays_sql() {
 #[ignore = "IT_DB=jdbc-h2 with a temporary HOME and H2_JAR"]
 async fn jdbc_h2_session_controls_timeout_and_disconnect() {
     use SessionAction::*;
-    let (home, form, profile) = fixture("controls");
+    let (home, form, profile) = fixture_with_options("controls", ";QUERY_TIMEOUT=2000");
     let state = AppState::new();
     let db = LocalDb::init_with_app_dir(&home.join("controls-local"))
         .await
@@ -336,6 +340,23 @@ async fn jdbc_h2_session_controls_timeout_and_disconnect() {
     );
     run("SELECT 'ready' AS LABEL").await.unwrap();
     let revision = act(Status).await.unwrap().unwrap().revision;
+    act(Timeout {
+        revision,
+        seconds: 0,
+    })
+    .await
+    .unwrap();
+    let start = std::time::Instant::now();
+    let restored = tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        Box::pin(run("SELECT SUM(X) FROM SYSTEM_RANGE(1, 1000000000)")),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(restored.code(), crate::error::codes::QUERY_TIMEOUT);
+    assert!(start.elapsed() >= std::time::Duration::from_millis(1700));
+    let revision = act(Status).await.unwrap().unwrap().revision;
     let manual = act(Manual { revision }).await.unwrap().unwrap();
     let key = id.to_string();
     let driver = state.pool_manager.get_connection(&key).await.unwrap();
@@ -348,6 +369,19 @@ async fn jdbc_h2_session_controls_timeout_and_disconnect() {
     assert!(act(Status).await.unwrap().is_none());
     assert!(run("SELECT 'blocked'").await.is_err());
     assert!(act(Status).await.unwrap().unwrap().lost);
+    let file = home.join("blocked.csv");
+    let export = Box::pin(crate::commands::transfer::export_query_result_direct(
+        &state,
+        id,
+        None,
+        "SELECT 'blocked'".into(),
+        "jdbc".into(),
+        crate::commands::transfer::ExportFormat::Csv,
+        Some(file.to_string_lossy().into_owned()),
+    ))
+    .await;
+    assert!(export.is_err());
+    assert!(!file.exists());
     let fresh = act(Connect).await.unwrap().unwrap();
     assert!(fresh.auto_commit);
     assert_eq!(fresh.timeout_seconds, 0);

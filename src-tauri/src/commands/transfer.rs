@@ -237,7 +237,10 @@ async fn export_query_result_core(
         let driver = driver.clone();
         let sql = sql.clone();
         let format = format.clone();
-        async move { do_query_export(db_driver, output_path, sql, driver, format).await }
+        async move {
+            super::jdbc::check_manual_session(state, id, &db_driver).await?;
+            do_query_export(db_driver, output_path, sql, driver, format).await
+        }
     })
     .await
 }

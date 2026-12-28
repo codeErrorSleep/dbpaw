@@ -738,6 +738,17 @@ mod tests {
         config.password = Some("a\tb\n密".into());
         let db = JdbcDriver::open(&config, dir.path()).await.unwrap();
         super::controls::check_transactions(&db).await;
+        assert!(db
+            .execute_query("SET AUTOCOMMIT FALSE; CALL 1/0".into())
+            .await
+            .is_err());
+        let state = db.jdbc_session(super::SessionAction::Status).await.unwrap();
+        assert!(!state.auto_commit);
+        db.jdbc_session(super::SessionAction::Auto {
+            revision: state.revision,
+        })
+        .await
+        .unwrap();
         db.test_connection().await.unwrap();
         db.execute_query(
             "CREATE TABLE edit_probe (a BIGINT, b INT, txt VARCHAR(80), PRIMARY KEY(a,b))".into(),
