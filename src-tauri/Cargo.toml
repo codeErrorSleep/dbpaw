@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "dbpaw"
-version = "0.5.17"
+version = "0.6.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"

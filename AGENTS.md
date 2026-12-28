@@ -193,6 +193,7 @@ it never happens again.
 - The Astro site has its own Bun lockfile. Verify `bun run website:build` from a clean checkout without relying on root dependencies or an existing website/node_modules.
 - Rust cache targets are relative to the workspace root. Use `src-tauri -> target` for the default output directory in GitHub Actions.
 
+- Before tagging a release, run a Tauri bundle build. Cargo and TypeScript checks can both pass while the Tauri CLI rejects mismatched major/minor versions of Rust crates and their JavaScript packages.
 - Track GitHub release publication and third-party update-service synchronization separately. Verify the public `latest.json` and the updater endpoint in `src-tauri/tauri.conf.json`; an external service DNS failure must not be reported as a failed GitHub release or a successful service sync.
 - Intel macOS release dependencies must not bootstrap Homebrew under Rosetta:
   Homebrew's current installer rejects x86_64. Build unixODBC with Xcode for
