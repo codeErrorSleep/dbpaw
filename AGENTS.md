@@ -207,6 +207,8 @@ it never happens again.
 
 ## Release / Packaging
 
+- Test macOS Cmd+Q separately from window close with an uncommitted JDBC write. Route the Quit menu action through the transaction guard before requesting exit.
+
 - A packaged macOS updater may relaunch outside a temporary HOME. Verify the
   running bundle and active profile after restart before interacting with saved
   connections. Run JDBC H2 command tests via `IT_DB=jdbc-h2` and

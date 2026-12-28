@@ -35,7 +35,11 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .on_menu_event(|app, event| {
-            if event.id() == "settings" {
+            if event.id() == "quit_dbpaw" {
+                if !jdbc_exit::prompt(app) {
+                    app.exit(0);
+                }
+            } else if event.id() == "settings" {
                 let _ = app.emit("open-settings", ());
             } else if event.id() == "debug_reload" {
                 if let Some(window) = app.get_webview_window("main") {
@@ -96,7 +100,14 @@ pub fn run() {
                     let hide = PredefinedMenuItem::hide(&handle, None)?;
                     let hide_others = PredefinedMenuItem::hide_others(&handle, None)?;
                     let show_all = PredefinedMenuItem::show_all(&handle, None)?;
-                    let quit = PredefinedMenuItem::quit(&handle, None)?;
+                    // Route Cmd+Q through the same guard as main window close.
+                    let quit = MenuItem::with_id(
+                        &handle,
+                        "quit_dbpaw",
+                        "Quit DbPaw",
+                        true,
+                        Some("CmdOrCtrl+Q"),
+                    )?;
 
                     app_menu.append(&about)?;
                     app_menu.append(&separator)?;

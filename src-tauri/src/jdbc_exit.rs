@@ -32,8 +32,14 @@ pub fn prompt(app: &AppHandle) -> bool {
         (format!("{count} JDBC connection(s) may have uncommitted changes. Quitting will roll back these transactions. Cancel and commit first to keep the changes."),"Roll back and quit","Cancel","Could not complete all rollbacks. The app will remain open. Check each connection before retrying.")
     };
     let handle = app.clone();
-    app.dialog()
-        .message(message)
+    tracing::debug!(count, "Prompting before JDBC exit");
+    let dialog = app.dialog().message(message);
+    #[cfg(desktop)]
+    let dialog = match app.get_webview_window("main") {
+        Some(window) => dialog.parent(&window),
+        None => dialog,
+    };
+    dialog
         .title("DbPaw")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -41,6 +47,7 @@ pub fn prompt(app: &AppHandle) -> bool {
             cancel.into(),
         ))
         .show(move |confirmed| {
+            tracing::debug!(confirmed, "JDBC exit prompt resolved");
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
                 let mut done = confirmed;
@@ -58,6 +65,7 @@ pub fn prompt(app: &AppHandle) -> bool {
                 }
                 state.jdbc_exit_prompt.store(false, Ordering::Release);
                 if done {
+                    tracing::debug!("JDBC exit rollbacks complete");
                     handle.exit(0);
                 } else if confirmed {
                     handle
