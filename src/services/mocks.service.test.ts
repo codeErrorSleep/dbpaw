@@ -6,6 +6,17 @@ import {
 } from "./mocks/connections";
 
 describe("invokeMock service layer", () => {
+  test("SQL invalidates a JDBC commit confirmation", async () => {
+    const id = 98126;
+    const session = (action: import("./types/jdbc").JdbcSessionAction) =>
+      invokeMock("jdbc_session", { id, action });
+    const initial = await session({ kind: "connect" });
+    const manual = await session({ kind: "manual", revision: initial!.revision });
+    await invokeMock("execute_query", { id, query: "SELECT 'ready'" });
+    await expect(session({ kind: "commit", revision: manual!.revision })).rejects.toThrow("Session changed");
+    await invokeMock("jdbc_disconnect", { id });
+  });
+
   test("analyzes risky SQL before execution", async () => {
     const analysis = await invokeMock("analyze_sql_risk", {
       sql: "DELETE FROM users",

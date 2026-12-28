@@ -65,6 +65,7 @@ class DbPawJdbc {
     }
 
     static Map<String,String> failure(Exception e) {
+        if (e instanceof SQLTimeoutException) return Map.of("timeout", "true");
         // Vendor exceptions can contain the URL, SQL or credentials.
         String detail = e instanceof SQLException sql
             ? "SQLState " + sql.getSQLState() + " (" + sql.getErrorCode() + ")"
@@ -152,6 +153,37 @@ class DbPawJdbc {
     private String activeId;
     private Statement activeStatement;
     private boolean cancelRequested;
+    private int querySeconds;
+    private Integer originalQuerySeconds;
+
+    boolean control(String action, String value) throws SQLException {
+        switch (action) {
+            case "mode": break;
+            case "timeout":
+                // Reset drivers that apply a statement timeout to the whole session.
+                int seconds = Integer.parseInt(value);
+                try (var probe = db.createStatement()) {
+                    if (originalQuerySeconds == null) originalQuerySeconds = probe.getQueryTimeout();
+                    probe.setQueryTimeout(seconds == 0 ? originalQuerySeconds : seconds);
+                }
+                querySeconds = seconds;
+                break;
+            case "manual":
+                if (!db.getMetaData().supportsTransactions())
+                    throw new SQLFeatureNotSupportedException("Transactions unavailable", "0A000");
+                db.setAutoCommit(false);
+                break;
+            case "commit": db.commit(); break;
+            case "rollback": db.rollback(); break;
+            case "auto":
+                // JDBC setAutoCommit(true) implicitly commits pending changes.
+                db.rollback();
+                db.setAutoCommit(true);
+                break;
+            default: throw new IllegalArgumentException();
+        }
+        return db.getAutoCommit();
+    }
 
     // Rust serializes ordinary operations. Only cancellation may overlap a
     // running statement. Clear the target before publishing its final reply.
@@ -195,6 +227,17 @@ class DbPawJdbc {
                         }
                     }
                     try {
+                        // Even a failed batch can change JDBC mode before the failing statement.
+                        if (("query".equals(req[0]) || "control".equals(req[0]))
+                                && result instanceof Map<?,?> fields) {
+                            var response = new HashMap<Object,Object>(fields);
+                            try {
+                                response.put("jdbcAutoCommit", db.getAutoCommit());
+                                result = response;
+                            } catch (SQLException | RuntimeException unavailable) {
+                                result = Map.of("connectionFailure", "Cannot verify JDBC transaction mode. Execution status unknown.");
+                            }
+                        }
                         reply(out, result);
                     } catch (IOException e) {
                         System.exit(1);
@@ -221,6 +264,7 @@ class DbPawJdbc {
     Object run(String[] a) throws SQLException {
         return switch (a[0]) {
             case "ping" -> ping();
+            case "control" -> control(a[1], a[2]);
             case "catalog" -> List.of(Objects.toString(db.getCatalog(), "default"));
             case "schemas" -> schemas();
             case "tables" -> tables(a[1]);
@@ -653,6 +697,7 @@ class DbPawJdbc {
                 if (cancelRequested) return Map.of("cancelled", true);
                 activeStatement = st;
             }
+            if (querySeconds > 0) st.setQueryTimeout(querySeconds);
             if (!st.execute(sql)) {
                 result = new HashMap<>();
                 result.put("columns", List.of());

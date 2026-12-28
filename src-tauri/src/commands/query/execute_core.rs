@@ -55,6 +55,7 @@ pub(super) async fn execute_query_core(
             let query_id_clone = query_id.clone();
             async move {
                 if jdbc {
+                    super::super::jdbc::check_manual_session(state, id, &driver).await?;
                     super::running_queries::begin_dispatch(id, &query_id_clone).await?;
                 }
                 driver

@@ -151,6 +151,9 @@ it never happens again.
 
 ## Testing
 
+- Box large nested async connection and query futures in JDBC command tests. Composing setup and concurrent query controls inline can overflow the debug test thread stack.
+- Bind JDBC transaction decisions to the exact session revision. Never create a fresh connection to finalize a transaction, and roll back before restoring auto-commit.
+
 - For sidebar background menus, filter the connection tree to an empty state and right-click the tree itself. Offsets below a named connection can hit another row when fixtures grow.
 - For asynchronous deletion, use retrying assertions on the specific item and remaining list. An immediate count after the click can read the pre-delete render.
 

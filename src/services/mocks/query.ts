@@ -10,6 +10,7 @@ import {
 } from "../types";
 import { COMMANDS } from "../commands";
 import type { CommandArgs, CommandReturn } from "../commands";
+import { advanceJdbcRevision } from "./jdbc";
 import { mockTableData } from "./tableData";
 
 // Dedicated dataset for querying "SELECT * FROM json_test" in mock mode.
@@ -562,6 +563,7 @@ export function handleQuery<T extends QueryCommand>(
     }
     case COMMANDS.EXECUTE_QUERY: {
       const a = args as CommandArgs<"execute_query">;
+      advanceJdbcRevision(a.id);
       return mockExecuteQuery(
         a.id,
         a.query,

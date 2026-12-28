@@ -152,6 +152,7 @@ async fn exercise(
             via.close().await;
         }
     }
+    super::controls::check_transactions(&db).await;
     let query = |sql: &str| db.execute_query(sql.to_owned());
     let (ty, prefix) = if mssql {
         ("NVARCHAR", "N")

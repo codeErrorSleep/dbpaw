@@ -30,6 +30,13 @@ pub trait DatabaseDriver: Send + Sync {
         crate::sql::dialect::SqlDialect::Generic
     }
 
+    async fn jdbc_session(
+        &self,
+        _action: super::jdbc::SessionAction,
+    ) -> DriverResult<super::jdbc::SessionInfo> {
+        Err(AppError::unsupported("Expected a JDBC connection"))
+    }
+
     /// A persistent session may own temporary tables or a transaction.
     fn keep_session_when_idle(&self) -> bool {
         false

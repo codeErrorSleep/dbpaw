@@ -318,6 +318,7 @@ pub fn run() {
             commands::jdbc::jdbc_set_mirror,
             commands::jdbc::jdbc_download,
             commands::jdbc::jdbc_uninstall,
+            commands::jdbc::jdbc_session,
             commands::jdbc::jdbc_disconnect,
             commands::jdbc::jdbc_install_runtime,
             commands::system::list_system_fonts,

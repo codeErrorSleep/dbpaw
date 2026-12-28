@@ -14,6 +14,8 @@ export const jdbcApi = {
       invoke(COMMANDS.JDBC_SAVE_PROFILE, { id, profile, replace }),
     remove: (id: string) => invoke(COMMANDS.JDBC_REMOVE_PROFILE, { id }),
     setMirror: (url: string) => invoke(COMMANDS.JDBC_SET_MIRROR, { url }),
+    session: (id: number, action: import("../types/jdbc").JdbcSessionAction) =>
+      invoke(COMMANDS.JDBC_SESSION, { id, action }),
     disconnect: (id: number) => invoke(COMMANDS.JDBC_DISCONNECT, { id }),
     uninstall: (coordinate: string, mirror: string) =>
       invoke(COMMANDS.JDBC_UNINSTALL, { coordinate, mirror }),

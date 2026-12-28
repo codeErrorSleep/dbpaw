@@ -4,10 +4,19 @@ import {
 } from "@/lib/connection-form/jdbc-properties";
 import { COMMANDS } from "../commands";
 import type {
+  JdbcSession,
+  JdbcSessionAction,
   JdbcInventory,
   JdbcProfile,
   JdbcProgressSink,
 } from "../types/jdbc";
+
+const sessions = new Map<string, JdbcSession>();
+let revision = 0;
+export function advanceJdbcRevision(id: number) {
+  const session = sessions.get(String(id));
+  if (session) sessions.set(String(id), { ...session, revision: String(++revision) });
+}
 
 const repositories = new Map<string, Map<string, string>>();
 const data: JdbcInventory = {
@@ -34,7 +43,8 @@ async function transfer(progress?: JdbcProgressSink) {
 export function handleJdbc(
   cmd: string,
   args: {
-    id?: string;
+    id?: string | number;
+    action?: JdbcSessionAction;
     profile?: JdbcProfile;
     replace?: boolean;
     coordinate?: string;
@@ -43,11 +53,31 @@ export function handleJdbc(
     progress?: JdbcProgressSink;
   } = {},
 ) {
-  const { id, profile, coordinate } = args;
+  const { profile, coordinate, action } = args;
+  const id = args.id?.toString();
   const jars = repositories.get(data.mirror) ?? new Map<string, string>();
   repositories.set(data.mirror, jars);
   switch (cmd) {
+    case COMMANDS.JDBC_SESSION: {
+      if (!id || !action) return Promise.reject(new Error("Missing JDBC action"));
+      let state = sessions.get(id);
+      if (action.kind === "connect" && !state) {
+        state = { revision: String(++revision), autoCommit: true, timeoutSeconds: 0, busy: false, lost: false };
+      }
+      if ("revision" in action) {
+        if (!state || state.revision !== action.revision)
+          return Promise.reject(new Error("Session changed"));
+        state = { ...state, revision: String(++revision) };
+        if (action.kind === "manual") state.autoCommit = false;
+        if (action.kind === "auto") state.autoCommit = true;
+        if (action.kind === "timeout") state.timeoutSeconds = action.seconds;
+      }
+      if (state) sessions.set(id, state);
+      return Promise.resolve(state ?? null);
+    }
     case COMMANDS.JDBC_DISCONNECT:
+      if (id) sessions.delete(id);
+      return Promise.resolve();
     case COMMANDS.JDBC_APPLY_EDITS:
       return Promise.resolve();
     case COMMANDS.JDBC_SET_MIRROR: {
