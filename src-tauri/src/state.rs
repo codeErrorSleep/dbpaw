@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 
 pub struct AppState {
+    pub(crate) jdbc_exit_prompt: std::sync::atomic::AtomicBool,
     pub local_db: Mutex<Option<Arc<LocalDb>>>,
     pub pool_manager: Arc<PoolManager>,
     /// Manual sessions cannot fall back to auto-commit on a replacement driver.
@@ -33,6 +34,7 @@ impl AppState {
 
     pub fn new() -> Self {
         Self {
+            jdbc_exit_prompt: Default::default(),
             local_db: Mutex::new(None),
             manual_sessions: Mutex::new(HashMap::new()),
             session_gates: Mutex::new(HashMap::new()),

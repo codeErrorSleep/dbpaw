@@ -464,9 +464,28 @@ class DbPawJdbc {
         return q + id.replace(end, end+end) + end;
     }
 
-    // Isolate grid commits from transactions opened by SQL editor tabs.
+    // Auto-commit uses an isolated writer. Manual edits share the editor transaction.
     boolean edits(String[] a) throws SQLException {
-        if (db.isReadOnly() || !db.getAutoCommit()) throw new SQLException("Read-only or manual transaction", "25000");
+        if (db.isReadOnly()) throw new SQLException("Read-only connection", "25000");
+        if (!db.getAutoCommit()) {
+            // Fail before the first write if the driver has no savepoints.
+            Savepoint batch = db.setSavepoint();
+            try {
+                applyEdits(a);
+            } catch (SQLException | RuntimeException failure) {
+                try {
+                    db.rollback(batch);
+                } catch (SQLException rollbackFailure) {
+                    // The batch may be incomplete. Never permit a subsequent commit.
+                    throw new SQLNonTransientConnectionException("Rollback failed", "08007", rollbackFailure);
+                }
+                throw failure;
+            } finally {
+                // SQL Server supports rollback to a savepoint but not release.
+                try { db.releaseSavepoint(batch); } catch (SQLException ignored) {}
+            }
+            return true;
+        }
         try (var writer = DriverManager.getConnection(writeUrl, writeProperties)) {
             if (!Objects.equals(db.getCatalog(), writer.getCatalog())
                     || !writer.getMetaData().supportsTransactions()) throw new SQLException("Catalog or transaction mismatch", "25000");

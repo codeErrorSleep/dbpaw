@@ -269,6 +269,7 @@ pub async fn run_migrations(pool: &Pool<Sqlite>) -> Result<(), AppError> {
             "ALTER TABLE connections ADD COLUMN proxy TEXT",
             "017",
         ),
+        ("jdbc_query_timeout", "ALTER TABLE connections ADD COLUMN jdbc_query_timeout INTEGER NOT NULL DEFAULT 0 CHECK (jdbc_query_timeout BETWEEN 0 AND 110)", "018"),
     ] {
         ensure_column(&mut tx, "connections", column, sql, version).await?;
     }
@@ -354,6 +355,7 @@ mod tests {
             "sentinel_password",
             "auth_source",
             "proxy",
+            "jdbc_query_timeout",
         ] {
             assert!(
                 column_exists(&mut tx, "connections", column).await.unwrap(),

@@ -110,6 +110,54 @@ async fn jdbc_h2_saved_connection_shares_catalog_and_invalidates_sessions() {
     let rows = execute("SELECT label FROM demo", None).await.unwrap();
     assert_eq!(rows.data[0]["LABEL"], "edited");
 
+    let action = |a| Box::pin(session(&state, id, a));
+    let revision = action(SessionAction::Status)
+        .await
+        .unwrap()
+        .unwrap()
+        .revision;
+    let manual = action(SessionAction::Manual { revision })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!manual.pending);
+    let change = serde_json::from_value::<Vec<dbpaw_core::db::drivers::jdbc::TableEdit>>(
+        serde_json::json!([
+            {"op":"update","keys":{"ID":"1"},"values":{"LABEL":"draft"}}
+        ]),
+    )
+    .unwrap();
+    apply_edits(&state, id, "PUBLIC", "DEMO", &change)
+        .await
+        .unwrap();
+    assert_eq!(
+        execute("SELECT label FROM demo", None).await.unwrap().data[0]["LABEL"],
+        "draft"
+    );
+    assert!(disconnect(&state, id).await.is_err());
+    assert!(save_profile(&state, "saved", profile.clone(), true)
+        .await
+        .is_err());
+    let mut pending = state.pool_manager.pending_jdbc().await;
+    assert_eq!(pending.len(), 1);
+    let (_, driver, revision) = pending.pop().unwrap();
+    driver
+        .jdbc_session(SessionAction::Rollback { revision })
+        .await
+        .unwrap();
+    assert!(state.pool_manager.pending_jdbc().await.is_empty());
+    assert_eq!(
+        execute("SELECT label FROM demo", None).await.unwrap().data[0]["LABEL"],
+        "edited"
+    );
+    // Leave manual mode deliberately. Profile replacement must not silently
+    // resume an interrupted manual session in auto-commit.
+    let revision = action(SessionAction::Status)
+        .await
+        .unwrap()
+        .unwrap()
+        .revision;
+    action(SessionAction::Auto { revision }).await.unwrap();
     // Replacing a profile closes its JVM. A fresh H2 memory database has no demo table.
     save_profile(&state, "saved", profile, true).await.unwrap();
     assert!(state
@@ -357,6 +405,14 @@ async fn jdbc_h2_session_controls_timeout_and_disconnect() {
     assert_eq!(restored.code(), crate::error::codes::QUERY_TIMEOUT);
     assert!(start.elapsed() >= std::time::Duration::from_millis(1700));
     let revision = act(Status).await.unwrap().unwrap().revision;
+    let timeout = act(Timeout {
+        revision,
+        seconds: 7,
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let revision = timeout.revision;
     let manual = act(Manual { revision }).await.unwrap().unwrap();
     let key = id.to_string();
     let driver = state.pool_manager.get_connection(&key).await.unwrap();
@@ -384,7 +440,7 @@ async fn jdbc_h2_session_controls_timeout_and_disconnect() {
     assert!(!file.exists());
     let fresh = act(Connect).await.unwrap().unwrap();
     assert!(fresh.auto_commit);
-    assert_eq!(fresh.timeout_seconds, 0);
+    assert_eq!(fresh.timeout_seconds, 7);
     assert!(act(Rollback {
         revision: manual.revision
     })

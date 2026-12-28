@@ -339,6 +339,7 @@ export async function mockExecuteQuery(
   source?: string,
   queryId?: string,
 ): Promise<QueryExecutionResult> {
+  advanceJdbcRevision(id, (await mockAnalyzeSqlRisk(query)).requiresConfirmation);
   const executionId = queryId?.trim() || `mock-query-${id}-${Date.now()}`;
   const delayMatch = query.match(/dbpaw-test:delay=(\d+)/i);
   const delayMs = delayMatch ? Number(delayMatch[1]) : 100;
@@ -563,7 +564,7 @@ export function handleQuery<T extends QueryCommand>(
     }
     case COMMANDS.EXECUTE_QUERY: {
       const a = args as CommandArgs<"execute_query">;
-      advanceJdbcRevision(a.id);
+
       return mockExecuteQuery(
         a.id,
         a.query,

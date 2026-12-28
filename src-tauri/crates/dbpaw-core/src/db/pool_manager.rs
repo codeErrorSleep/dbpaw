@@ -74,6 +74,20 @@ impl PoolManager {
         &self.config
     }
 
+    pub async fn pending_jdbc(&self) -> Vec<(String, Arc<dyn DatabaseDriver>, String)> {
+        self.pools
+            .read()
+            .await
+            .iter()
+            .filter_map(|(key, entry)| {
+                entry
+                    .driver
+                    .pending_jdbc()
+                    .map(|revision| (key.clone(), entry.driver.clone(), revision))
+            })
+            .collect()
+    }
+
     /// Passive UI observation must not affect pool usage or idle eviction.
     pub async fn peek_connection(&self, id: &str) -> Option<Arc<dyn DatabaseDriver>> {
         let pools = self.pools.read().await;
@@ -121,6 +135,15 @@ impl PoolManager {
         &self,
         id: &str,
         form: &ConnectionForm,
+    ) -> Result<Arc<dyn DatabaseDriver>, AppError> {
+        self.connect_with_timeout_setting(id, form, 0).await
+    }
+
+    pub async fn connect_with_timeout_setting(
+        &self,
+        id: &str,
+        form: &ConnectionForm,
+        seconds: u16,
     ) -> Result<Arc<dyn DatabaseDriver>, AppError> {
         let fixed_catalog = drivers::uses_fixed_catalog(&form.driver);
         let id = if fixed_catalog {
@@ -178,6 +201,14 @@ impl PoolManager {
 
         let driver: Arc<dyn DatabaseDriver> = Arc::from(driver_box);
 
+        // Apply saved settings before publication, including concurrent first checkouts.
+        if seconds != 0 {
+            use drivers::jdbc::SessionAction;
+            let revision = driver.jdbc_session(SessionAction::Status).await?.revision;
+            driver
+                .jdbc_session(SessionAction::Timeout { revision, seconds })
+                .await?;
+        }
         // 6. Store in pool
         {
             let mut pools = self.pools.write().await;

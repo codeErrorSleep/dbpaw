@@ -5,6 +5,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { VirtualTableBody } from "./tableView/VirtualTableBody";
 import { ColumnViewBody } from "./tableView/ColumnViewBody";
 import { ComplexValueViewer } from "./ComplexValueViewer";
+import { JdbcSessionBar } from "../Editor/JdbcSessionBar";
+import { useJdbcRefresh } from "./tableView/hooks/useJdbcRefresh";
 import { TableToolbar } from "./tableView/TableToolbar";
 import { ColumnSearchControl } from "./tableView/ColumnSearchControl";
 import { useColumnSearch } from "./tableView/hooks/useColumnSearch";
@@ -256,6 +258,9 @@ export function TableView({
     pageSize,
   });
 
+  const jdbcId = tableContext?.driver === "jdbc" ? tableContext.connectionId : undefined;
+  useJdbcRefresh(jdbcId, hasPendingChanges || !!editingCell, handleRefreshClick);
+
   // --- Search hook ---
   const {
     isSearchOpen,
@@ -441,6 +446,9 @@ export function TableView({
       onMouseUp={handleCellMouseUpForRange}
       onPaste={isEditableForUpdates ? handlePaste : undefined}
     >
+      {jdbcId != null && !hideHeader && (
+        <JdbcSessionBar key={jdbcId} id={jdbcId} executing={isSaving || isDeleting} />
+      )}
       <TableToolbar
         hideHeader={hideHeader}
         columnSearchControl={<ColumnSearchControl search={columnSearch} />}

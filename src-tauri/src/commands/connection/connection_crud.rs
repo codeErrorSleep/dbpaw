@@ -177,6 +177,8 @@ pub async fn update_connection(
     };
     if let Some(db) = local_db {
         // If connection is updated, we should remove it from pool so next usage reconnects with new config
+        let _exclusive = state.session_gate(id).await.write_owned().await;
+        crate::commands::jdbc::ensure_clean(state.inner(), id).await?;
         state.pool_manager.remove_by_prefix(&id.to_string()).await;
 
         db.update_connection(id, form).await
@@ -196,6 +198,8 @@ pub async fn update_connection_direct(
         lock.clone()
     };
     if let Some(db) = local_db {
+        let _exclusive = state.session_gate(id).await.write_owned().await;
+        crate::commands::jdbc::ensure_clean(state, id).await?;
         state.pool_manager.remove_by_prefix(&id.to_string()).await;
         db.update_connection(id, form).await
     } else {
@@ -214,6 +218,8 @@ pub async fn delete_connection_direct(state: &AppState, id: i64) -> Result<(), A
         lock.clone()
     };
     if let Some(db) = local_db {
+        let _exclusive = state.session_gate(id).await.write_owned().await;
+        crate::commands::jdbc::ensure_clean(state, id).await?;
         state.pool_manager.remove_by_prefix(&id.to_string()).await;
         state.redis_cache.lock().await.remove_by_connection_id(id);
         db.delete_connection(id).await

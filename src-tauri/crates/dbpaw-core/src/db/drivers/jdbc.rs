@@ -228,9 +228,9 @@ impl JdbcDriver {
         let mut child = slot
             .take()
             .ok_or_else(|| conn_failed_error(&"JDBC session ended"))?;
-        if fields.first() == Some(&"query") {
+        if matches!(fields.first(), Some(&"query" | &"edits")) {
             self.session.note_sql();
-            self.controls.advance();
+            self.controls.begin_work(fields);
         } else if control && fields[1] != "mode" {
             self.controls.advance();
             if fields[1] == "manual" {
@@ -320,6 +320,10 @@ impl DatabaseDriver for JdbcDriver {
         };
         let (_guard, rx) = self.queries.register(id)?;
         self.call_inner(&["query", &sql, id], Some(rx)).await
+    }
+    fn pending_jdbc(&self) -> Option<String> {
+        let info = self.snapshot();
+        (info.pending && !info.lost).then_some(info.revision)
     }
     async fn jdbc_session(&self, action: SessionAction) -> DriverResult<SessionInfo> {
         self.manage_session(action).await

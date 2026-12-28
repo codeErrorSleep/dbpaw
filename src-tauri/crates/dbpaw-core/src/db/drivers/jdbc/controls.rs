@@ -21,6 +21,7 @@ pub struct SessionInfo {
     pub revision: String,
     pub auto_commit: bool,
     pub timeout_seconds: u16,
+    pub pending: bool,
     pub busy: bool,
     pub lost: bool,
 }
@@ -33,6 +34,7 @@ impl Default for Controls {
             revision: Uuid::new_v4().to_string(),
             auto_commit: true,
             timeout_seconds: 0,
+            pending: false,
             busy: false,
             lost: false,
         }))
@@ -55,7 +57,23 @@ impl Controls {
         Ok(())
     }
     pub fn set_mode(&self, auto: bool) {
-        self.0.lock().unwrap().auto_commit = auto;
+        let mut state = self.0.lock().unwrap();
+        if auto {
+            state.pending = false;
+        } else if state.auto_commit {
+            state.pending = true;
+        }
+        state.auto_commit = auto;
+    }
+    pub fn begin_work(&self, fields: &[&str]) {
+        let mut state = self.0.lock().unwrap();
+        state.revision = Uuid::new_v4().to_string();
+        if !state.auto_commit
+            && (fields[0] == "edits"
+                || crate::sql::risk::analyze_sql_risk(fields[1]).requires_confirmation)
+        {
+            state.pending = true;
+        }
     }
     pub fn advance(&self) {
         self.0.lock().unwrap().revision = Uuid::new_v4().to_string();
@@ -63,6 +81,9 @@ impl Controls {
     pub fn update(&self, auto: bool, fields: &[&str]) {
         let mut state = self.0.lock().unwrap();
         state.auto_commit = auto;
+        if matches!(fields[1], "commit" | "rollback" | "auto") {
+            state.pending = false;
+        }
         if fields[1] == "timeout" {
             state.timeout_seconds = fields[2].parse().expect("validated seconds");
         }
@@ -92,7 +113,7 @@ impl JdbcDriver {
         Ok(self.snapshot())
     }
 
-    fn snapshot(&self) -> SessionInfo {
+    pub(super) fn snapshot(&self) -> SessionInfo {
         let mut slot = self.child.try_lock();
         let mut state = self.controls.0.lock().unwrap().clone();
         match &mut slot {

@@ -70,6 +70,8 @@ export function JdbcSessionBar({
       setState(info);
       setFailed(false);
       setDraft(undefined);
+      if (["commit","rollback","auto"].includes(action.kind))
+        window.dispatchEvent(new CustomEvent("dbpaw:jdbc-refresh", { detail: id }));
       if (action.kind === "commit") toast.success(label("committed"));
       if (action.kind === "rollback") toast.success(label("rolled"));
       if (action.kind === "timeout") toast.success(label("updated"));
@@ -124,6 +126,7 @@ export function JdbcSessionBar({
             }
           >
             {label(state.autoCommit ? "automatic" : "manual")}
+            {state.pending && <strong> · {label("pending")}</strong>}
           </span>
           {state.autoCommit ? (
             <Button

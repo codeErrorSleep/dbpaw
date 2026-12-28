@@ -333,6 +333,20 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| match event {
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == "main" => {
+            if jdbc_exit::prompt(app_handle) {
+                api.prevent_close();
+            }
+        }
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            if jdbc_exit::prompt(app_handle) {
+                api.prevent_exit();
+            }
+        }
         tauri::RunEvent::Exit => {
             let _ = app_handle.save_window_state(StateFlags::all());
             let state = app_handle.state::<AppState>();
@@ -357,6 +371,7 @@ pub mod db;
 pub use dbpaw_core::error;
 pub mod events;
 pub mod import;
+mod jdbc_exit;
 pub mod log;
 pub mod mcp;
 pub use dbpaw_core::models;

@@ -152,6 +152,7 @@ it never happens again.
 ## Testing
 
 - Box large nested async connection and query futures in JDBC command tests. Composing setup and concurrent query controls inline can overflow the debug test thread stack.
+- Manual JDBC grid writes must use a savepoint in the existing session. Never commit the caller’s transaction or roll back earlier batches on a failed edit. Restore saved query timeouts before pooling a replacement session.
 - Bind JDBC transaction decisions to the exact session revision. Never create a fresh connection to finalize a transaction, and roll back before restoring auto-commit.
 
 - For sidebar background menus, filter the connection tree to an empty state and right-click the tree itself. Offsets below a named connection can hit another row when fixtures grow.

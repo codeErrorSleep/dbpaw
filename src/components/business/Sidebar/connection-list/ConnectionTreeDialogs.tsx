@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { toast } from "sonner";
+import { errorMessage } from "@/lib/errors";
+import { jdbcApi } from "@/services/api/jdbc";
 import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
@@ -162,6 +165,16 @@ export function ConnectionTreeDialogs({
   const { t } = useTranslation();
   const [target, setTarget] = useState<Connection | null>(null);
   const [closing, setClosing] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const askDisconnect = async (connection: Connection) => {
+    try {
+      const info = await jdbcApi.jdbc.session(Number(connection.id), { kind: "status" });
+      setPending(info?.pending && !info.lost ? info.revision : null);
+      setTarget(connection);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  };
   return (
     <>
       <InlineContextMenu
@@ -173,7 +186,7 @@ export function ConnectionTreeDialogs({
         onEdit={onEdit}
         onDuplicate={onDuplicate}
         onReconnect={onReconnect}
-        onJdbcDisconnect={setTarget}
+        onJdbcDisconnect={askDisconnect}
         onCreateQuery={onCreateQuery}
         onCreateDatabase={onCreateDatabase}
         onDelete={onDelete}
@@ -196,6 +209,7 @@ export function ConnectionTreeDialogs({
                 {t("connection.dialog.jdbc.disconnect")} · {target.name}
               </AlertDialogTitle>
               <AlertDialogDescription>
+                {pending && <strong className="block text-destructive">{t("connection.dialog.jdbc.session.disconnectPending")}</strong>}
                 {t("connection.dialog.jdbc.disconnectWarning")}
               </AlertDialogDescription>
             </AlertDialogHeader>
@@ -209,14 +223,20 @@ export function ConnectionTreeDialogs({
                   event.preventDefault();
                   setClosing(true);
                   try {
+                    if (pending) {
+                      await jdbcApi.jdbc.session(Number(target.id), { kind: "rollback", revision: pending });
+                    }
                     await onJdbcDisconnect(target.id);
+                  } catch (error) {
+                    toast.error(errorMessage(error));
                   } finally {
+                    window.dispatchEvent(new Event("dbpaw:jdbc-session-changed"));
                     setClosing(false);
                     setTarget(null);
                   }
                 }}
               >
-                {t("connection.dialog.jdbc.disconnect")}
+                {pending ? t("connection.dialog.jdbc.session.discardDisconnect") : t("connection.dialog.jdbc.disconnect")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

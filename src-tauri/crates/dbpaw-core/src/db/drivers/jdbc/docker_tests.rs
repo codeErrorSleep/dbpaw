@@ -197,6 +197,7 @@ async fn exercise(
         .unwrap()
         .data
         .is_empty());
+    check_grid_transaction(&db, schema, &edits).await;
     let child = db
         .get_table_metadata(schema.into(), "child".into())
         .await
@@ -421,4 +422,51 @@ async fn sql_server() {
         "dbo",
     )
     .await
+}
+
+async fn check_grid_transaction(db: &JdbcDriver, schema: &str, edits: &[super::TableEdit]) {
+    use super::SessionAction::*;
+    let status = || db.jdbc_session(Status);
+    let apply =
+        |range: std::ops::Range<usize>| db.apply_table_edits(schema, "paw_one", &edits[range]);
+    let rows = || db.execute_query("SELECT txt FROM paw_one WHERE id=3".into());
+    let revision = status().await.unwrap().revision;
+    let manual = db.jdbc_session(Manual { revision }).await.unwrap();
+    apply(0..1).await.unwrap();
+    let pending = status().await.unwrap();
+    assert!(pending.pending);
+    assert_ne!(pending.revision, manual.revision);
+    // Update succeeds, duplicate insert fails. Only this batch should roll back.
+    let invalid = serde_json::from_value::<Vec<super::TableEdit>>(serde_json::json!([
+        {"op":"update","keys":{"id":"3"},"values":{"txt":"discard"}},
+        {"op":"insert","keys":{},"values":{"id":"3","txt":"duplicate"}}
+    ]))
+    .unwrap();
+    assert!(db
+        .apply_table_edits(schema, "paw_one", &invalid)
+        .await
+        .is_err());
+    assert_eq!(rows().await.unwrap().data[0]["txt"], "test");
+    apply(1..2).await.unwrap();
+    let revision = status().await.unwrap().revision;
+    assert!(!db.jdbc_session(Commit { revision }).await.unwrap().pending);
+    apply(2..3).await.unwrap();
+    assert!(rows().await.unwrap().data.is_empty());
+    let revision = status().await.unwrap().revision;
+    assert!(
+        !db.jdbc_session(Rollback { revision })
+            .await
+            .unwrap()
+            .pending
+    );
+    assert_eq!(rows().await.unwrap().data[0]["txt"], "O'Reilly");
+    apply(2..3).await.unwrap();
+    let revision = status().await.unwrap().revision;
+    let committed = db.jdbc_session(Commit { revision }).await.unwrap();
+    db.jdbc_session(Auto {
+        revision: committed.revision,
+    })
+    .await
+    .unwrap();
+    assert!(rows().await.unwrap().data.is_empty());
 }

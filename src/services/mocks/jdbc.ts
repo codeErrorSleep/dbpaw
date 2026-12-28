@@ -11,11 +11,12 @@ import type {
   JdbcProgressSink,
 } from "../types/jdbc";
 
+const timeouts = new Map<string, number>();
 const sessions = new Map<string, JdbcSession>();
 let revision = 0;
-export function advanceJdbcRevision(id: number) {
+export function advanceJdbcRevision(id: number, write = true) {
   const session = sessions.get(String(id));
-  if (session) sessions.set(String(id), { ...session, revision: String(++revision) });
+  if (session) sessions.set(String(id), { ...session, pending: session.pending || (!session.autoCommit && write), revision: String(++revision) });
 }
 
 const repositories = new Map<string, Map<string, string>>();
@@ -62,7 +63,7 @@ export function handleJdbc(
       if (!id || !action) return Promise.reject(new Error("Missing JDBC action"));
       let state = sessions.get(id);
       if (action.kind === "connect" && !state) {
-        state = { revision: String(++revision), autoCommit: true, timeoutSeconds: 0, busy: false, lost: false };
+        state = { revision: String(++revision), autoCommit: true, timeoutSeconds: timeouts.get(id) ?? 0, pending: false, busy: false, lost: false };
       }
       if ("revision" in action) {
         if (!state || state.revision !== action.revision)
@@ -70,15 +71,20 @@ export function handleJdbc(
         state = { ...state, revision: String(++revision) };
         if (action.kind === "manual") state.autoCommit = false;
         if (action.kind === "auto") state.autoCommit = true;
-        if (action.kind === "timeout") state.timeoutSeconds = action.seconds;
+        if (action.kind === "timeout") {
+          state.timeoutSeconds = action.seconds;
+          timeouts.set(id,action.seconds);
+        } else state.pending = false;
       }
       if (state) sessions.set(id, state);
       return Promise.resolve(state ?? null);
     }
     case COMMANDS.JDBC_DISCONNECT:
+      if (id && sessions.get(id)?.pending) return Promise.reject(new Error("Uncommitted changes"));
       if (id) sessions.delete(id);
       return Promise.resolve();
     case COMMANDS.JDBC_APPLY_EDITS:
+      if (id) advanceJdbcRevision(Number(id));
       return Promise.resolve();
     case COMMANDS.JDBC_SET_MIRROR: {
       const url = normalizeMirror(args.url ?? "");

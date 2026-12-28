@@ -30,6 +30,9 @@ pub trait DatabaseDriver: Send + Sync {
         crate::sql::dialect::SqlDialect::Generic
     }
 
+    fn pending_jdbc(&self) -> Option<String> {
+        None
+    }
     async fn jdbc_session(
         &self,
         _action: super::jdbc::SessionAction,
