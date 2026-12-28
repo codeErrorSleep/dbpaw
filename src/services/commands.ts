@@ -167,6 +167,7 @@ export const COMMANDS = {
   JDBC_REMOVE_PROFILE: "jdbc_remove_profile",
   JDBC_SET_MIRROR: "jdbc_set_mirror",
   JDBC_SESSION: "jdbc_session",
+  JDBC_PREPARE_UPDATE: "jdbc_prepare_update",
   JDBC_DISCONNECT: "jdbc_disconnect",
   JDBC_UNINSTALL: "jdbc_uninstall",
   JDBC_DOWNLOAD: "jdbc_download",

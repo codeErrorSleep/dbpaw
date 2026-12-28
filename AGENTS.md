@@ -141,6 +141,8 @@ it never happens again.
   (`split_sql_statements`, `first_sql_keyword`). `src-tauri/crates/dbpaw-core/src/db/drivers/mod.rs`
   only re-exports splitter helpers as a compatibility layer. Do not reimplement
   SQL parsing in individual drivers.
+- Keep JDBC timeout updates separate from the connection checkout lock. Holding checkout during SQL prevents explicit disconnect from interrupting an active statement.
+- Track manual JDBC work independently of the SQL risk dialog. Result-producing queries can write through functions or data-modifying CTEs. Guard updater restarts before requesting restart, since they can bypass exit prevention.
 - SQL safety analysis must inspect more than the first keyword:
   `EXPLAIN ANALYZE` can execute an underlying write, and `SELECT ... INTO` can
   write data. Do not classify every `EXPLAIN` or `SELECT` as read-only.
@@ -152,6 +154,7 @@ it never happens again.
 ## Testing
 
 - Box large nested async connection and query futures in JDBC command tests. Composing setup and concurrent query controls inline can overflow the debug test thread stack.
+- Manual JDBC grid writes must use a savepoint in the existing session. Never commit the caller’s transaction or roll back earlier batches on a failed edit. Restore saved query timeouts before pooling a replacement session.
 - Bind JDBC transaction decisions to the exact session revision. Never create a fresh connection to finalize a transaction, and roll back before restoring auto-commit.
 
 - For sidebar background menus, filter the connection tree to an empty state and right-click the tree itself. Offsets below a named connection can hit another row when fixtures grow.
@@ -182,6 +185,7 @@ it never happens again.
 - Architecture checks must distinguish the typed `invoke` exported by
   `src/services/api/core.ts` from Tauri's raw invoke. Domain wrappers under
   `src/services/api/` may call the typed wrapper; no other layer may do so.
+- Focus new virtualized draft rows once when their input mounts. Scheduling focus on every draft value change can redirect the next column's input into the first cell.
 - DataGrid editability depends on a separate asynchronous table-metadata
   request. E2E flows that edit cells or add draft rows must wait for the
   relevant control/cell to become enabled, not merely for row data to render.
@@ -205,6 +209,8 @@ it never happens again.
   development iterations.
 
 ## Release / Packaging
+
+- Test macOS Cmd+Q separately from window close with an uncommitted JDBC write. Route the Quit menu action through the transaction guard before requesting exit.
 
 - A packaged macOS updater may relaunch outside a temporary HOME. Verify the
   running bundle and active profile after restart before interacting with saved

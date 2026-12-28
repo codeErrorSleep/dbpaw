@@ -8,6 +8,7 @@ export interface JdbcSession {
   autoCommit: boolean;
   timeoutSeconds: number;
   busy: boolean;
+  pending: boolean;
   lost: boolean;
 }
 

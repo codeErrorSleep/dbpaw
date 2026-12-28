@@ -5,6 +5,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { VirtualTableBody } from "./tableView/VirtualTableBody";
 import { ColumnViewBody } from "./tableView/ColumnViewBody";
 import { ComplexValueViewer } from "./ComplexValueViewer";
+import { JdbcSessionBar } from "../Editor/JdbcSessionBar";
+import { useDraftFocus } from "./tableView/hooks/useDraftFocus";
+import { useJdbcRefresh } from "./tableView/hooks/useJdbcRefresh";
 import { TableToolbar } from "./tableView/TableToolbar";
 import { ColumnSearchControl } from "./tableView/ColumnSearchControl";
 import { useColumnSearch } from "./tableView/hooks/useColumnSearch";
@@ -256,6 +259,9 @@ export function TableView({
     pageSize,
   });
 
+  const jdbcId = tableContext?.driver === "jdbc" ? tableContext.connectionId : undefined;
+  const disconnectedGrid = useJdbcRefresh(jdbcId, data, hasPendingChanges || !!editingCell || isRefreshing || !!isLoading, handleRefreshClick);
+
   // --- Search hook ---
   const {
     isSearchOpen,
@@ -387,22 +393,8 @@ export function TableView({
     };
   }, []);
 
-  useEffect(() => {
-    if (!pendingFocusDraftId) return;
-    const selector = `input[data-draft-id="${pendingFocusDraftId}"][data-draft-col-index="0"]`;
-    requestAnimationFrame(() => {
-      const target =
-        containerRef.current?.querySelector<HTMLInputElement>(selector);
-      if (!target) return;
-      target.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "nearest",
-      });
-      target.focus();
-      setPendingFocusDraftId(null);
-    });
-  }, [insertDraftRows, pendingFocusDraftId, setPendingFocusDraftId]);
+  useDraftFocus(containerRef, pendingFocusDraftId, setPendingFocusDraftId,
+    virtualizer, currentData.length + insertDraftRows.length - 1);
 
   useTableHotkeys({
     containerRef,
@@ -421,6 +413,10 @@ export function TableView({
     cancelEdit,
     handleDiscardChanges,
   });
+
+  if (disconnectedGrid && jdbcId != null && !hideHeader) {
+    return <JdbcSessionBar key={jdbcId} id={jdbcId} executing={false} />;
+  }
 
   if (isLoading) {
     return (
@@ -441,6 +437,9 @@ export function TableView({
       onMouseUp={handleCellMouseUpForRange}
       onPaste={isEditableForUpdates ? handlePaste : undefined}
     >
+      {jdbcId != null && !hideHeader && (
+        <JdbcSessionBar key={jdbcId} id={jdbcId} executing={isSaving || isDeleting} />
+      )}
       <TableToolbar
         hideHeader={hideHeader}
         columnSearchControl={<ColumnSearchControl search={columnSearch} />}

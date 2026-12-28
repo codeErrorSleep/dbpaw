@@ -5,6 +5,25 @@ use tauri::{ipc::Channel, State};
 use crate::db::drivers::DatabaseDriver;
 use std::sync::Arc;
 
+pub(super) async fn dispatch_guard(
+    state: &AppState,
+    id: i64,
+) -> Result<
+    (
+        tokio::sync::RwLockReadGuard<'_, bool>,
+        tokio::sync::OwnedRwLockReadGuard<()>,
+    ),
+    AppError,
+> {
+    let admission = crate::jdbc_exit::admit(state)?;
+    let session = state
+        .dispatch_gate(id)
+        .await
+        .try_read_owned()
+        .map_err(|_| AppError::validation("JDBC connection busy"))?;
+    Ok((admission, session))
+}
+
 pub(super) async fn check_manual_session(
     state: &AppState,
     id: i64,
@@ -93,7 +112,41 @@ async fn session(
         }
         return Err(err);
     }
+    let _dispatch;
+    let persistence = if matches!(action, SessionAction::Timeout { .. }) {
+        _dispatch = state
+            .dispatch_gate(id)
+            .await
+            .try_write_owned()
+            .map_err(|_| AppError::validation("JDBC connection busy"))?;
+        let db = state
+            .local_db
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| AppError::internal("Local DB not initialized"))?;
+        Some((
+            db,
+            driver
+                .jdbc_session(SessionAction::Status)
+                .await?
+                .timeout_seconds,
+        ))
+    } else {
+        None
+    };
     let info = driver.jdbc_session(action).await?;
+    if let Some((db, previous)) = persistence {
+        if let Err(error) = db.save_jdbc_timeout(id, info.timeout_seconds).await {
+            driver
+                .jdbc_session(SessionAction::Timeout {
+                    revision: info.revision,
+                    seconds: previous,
+                })
+                .await?;
+            return Err(error);
+        }
+    }
     if !status {
         let mut pinned = state.manual_sessions.lock().await;
         if info.auto_commit {
@@ -110,8 +163,23 @@ pub async fn jdbc_disconnect(state: State<'_, AppState>, id: i64) -> Result<(), 
     disconnect(&state, id).await
 }
 
+pub(crate) async fn ensure_clean(state: &AppState, id: i64) -> Result<(), AppError> {
+    if state
+        .pool_manager
+        .peek_connection(&id.to_string())
+        .await
+        .is_some_and(|driver| driver.pending_jdbc().is_some())
+    {
+        return Err(AppError::validation(
+            "Uncommitted JDBC changes. Commit or roll back before disconnecting.",
+        ));
+    }
+    Ok(())
+}
+
 async fn disconnect(state: &AppState, id: i64) -> Result<(), AppError> {
     let _exclusive = state.session_gate(id).await.write_owned().await;
+    ensure_clean(state, id).await?;
     let key = id.to_string();
     if let Some(driver) = state.pool_manager.get_connection(&key).await {
         let db = state
@@ -147,6 +215,13 @@ async fn apply_edits(
     table: &str,
     edits: &[dbpaw_core::db::drivers::jdbc::TableEdit],
 ) -> Result<(), AppError> {
+    // A queued save must never switch between the manual and isolated writers.
+    let _admission = crate::jdbc_exit::admit(state)?;
+    let _checkout = state
+        .session_gate(id)
+        .await
+        .try_read_owned()
+        .map_err(|_| AppError::validation("JDBC connection busy"))?;
     // Never reconnect or replay a write against another session.
     let driver = state
         .pool_manager
@@ -194,10 +269,15 @@ async fn save_profile(
     profile: Profile,
     replace: bool,
 ) -> Result<(), AppError> {
-    let connections = references(state, id).await?;
+    let mut connections = references(state, id).await?;
+    connections.sort_unstable();
+    let mut guards = Vec::new();
+    for key in &connections {
+        guards.push(state.session_gate(*key).await.write_owned().await);
+        ensure_clean(state, *key).await?;
+    }
     manager::save(id, profile, replace)?;
     for key in connections {
-        let _exclusive = state.session_gate(key).await.write_owned().await;
         state.pool_manager.remove_by_prefix(&key.to_string()).await;
     }
     Ok(())

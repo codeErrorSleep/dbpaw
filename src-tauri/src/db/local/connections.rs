@@ -4,6 +4,31 @@ use crate::models::{Connection, ConnectionForm};
 use sqlx::Row as _;
 
 impl LocalDb {
+    pub async fn jdbc_timeout(&self, id: i64) -> Result<u16, AppError> {
+        let seconds: i64 = sqlx::query_scalar(
+            "SELECT jdbc_query_timeout FROM connections WHERE id=? AND type='jdbc'",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| AppError::internal_with("Cannot load JDBC timeout", e))?;
+        u16::try_from(seconds).map_err(|_| AppError::validation("Invalid JDBC timeout"))
+    }
+
+    pub async fn save_jdbc_timeout(&self, id: i64, seconds: u16) -> Result<(), AppError> {
+        let result =
+            sqlx::query("UPDATE connections SET jdbc_query_timeout=? WHERE id=? AND type='jdbc'")
+                .bind(i64::from(seconds))
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| AppError::internal_with("Cannot save JDBC timeout", e))?;
+        if result.rows_affected() != 1 {
+            return Err(AppError::validation("JDBC connection no longer exists"));
+        }
+        Ok(())
+    }
+
     pub async fn create_connection(&self, form: ConnectionForm) -> Result<Connection, AppError> {
         let uuid = uuid::Uuid::new_v4().to_string();
         let name = form

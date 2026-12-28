@@ -176,7 +176,7 @@ export function InlineContextMenu({
             <RefreshCw className="w-4 h-4" />
             {t("connection.menu.refresh")}
           </button>
-          {contextMenuConnection?.type === "jdbc" && contextMenuConnection.isConnected && (
+          {contextMenuConnection?.type === "jdbc" && (
             <button
               className="w-full px-3 py-2 text-left text-sm hover:bg-accent flex items-center gap-2"
               onClick={() => {

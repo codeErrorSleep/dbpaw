@@ -1,4 +1,5 @@
-import { relaunch } from "@tauri-apps/plugin-process";
+import { jdbcApi } from "./api/jdbc";
+import { isTauri } from "./platform";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
 // ============ Mock Test Configuration ============
@@ -269,6 +270,7 @@ export function startBackgroundInstall(
       options?.onStateChange?.("downloading");
       updateTaskState("installing");
       options?.onStateChange?.("installing");
+      if (isTauri() && !mockEnabled) await jdbcApi.jdbc.prepareUpdate(false);
       await update.downloadAndInstall();
       updateTaskState("ready_to_restart", {
         message: "Update installed. Restart to apply changes.",
@@ -310,7 +312,11 @@ export async function waitForInstallCompletion(): Promise<UpdateResult | null> {
 }
 
 export async function relaunchAfterUpdate(): Promise<void> {
-  await relaunch();
+  if (!isTauri() || mockEnabled) return;
+  // The backend displays a native warning if a transaction blocks restart.
+  await jdbcApi.jdbc.prepareUpdate(true).catch((error) => {
+    console.warn("Restart blocked", error);
+  });
 }
 
 // ============ Mock Implementation ============

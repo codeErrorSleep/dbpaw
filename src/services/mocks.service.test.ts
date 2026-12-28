@@ -14,6 +14,15 @@ describe("invokeMock service layer", () => {
     const manual = await session({ kind: "manual", revision: initial!.revision });
     await invokeMock("execute_query", { id, query: "SELECT 'ready'" });
     await expect(session({ kind: "commit", revision: manual!.revision })).rejects.toThrow("Session changed");
+    await expect(invokeMock("jdbc_prepare_update", {restart:true})).rejects.toThrow("Uncommitted");
+    await invokeMock("jdbc_apply_edits", {
+      id, schema:"PUBLIC", table:"demo",
+      edits:[{op:"insert",keys:{},values:{id:"1"}}],
+    });
+    const edited = await session({kind:"status"});
+    expect(edited?.pending).toBe(true);
+    await expect(invokeMock("jdbc_disconnect", { id })).rejects.toThrow("Uncommitted");
+    await session({kind:"rollback",revision:edited!.revision});
     await invokeMock("jdbc_disconnect", { id });
   });
 

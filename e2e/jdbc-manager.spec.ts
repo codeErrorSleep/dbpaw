@@ -305,5 +305,26 @@ test("JDBC editor controls share a session and confirm transaction changes", asy
     await expect(confirm).toBeHidden();
   }
   await expect(button("Switch to manual commit")).toBeEnabled();
+  await button("Switch to manual commit").click();
+  await expect(button("Commit")).toBeEnabled();
+  await page.locator(".cm-content").first().click();
+  await page.keyboard.insertText("UPDATE users SET username = 'archived' /* dbpaw-test:affected=3 */");
+  await page.getByRole("button", { name: /Run SQL/ }).click();
+  await confirm.getByRole("button", { name: "Execute anyway" }).click();
+  await expect(page.getByText(/Affected 3 row/)).toBeVisible();
+  const pending = page.getByText(/· Uncommitted/);
+  await expect(pending).toBeVisible();
+  await connection.click({button:"right"});
+  await button("Disconnect JDBC").click();
+  await expect(confirm).toContainText("uncommitted work");
+  await confirm.getByRole("button",{name:"Cancel"}).click();
+  await expect(pending).toBeVisible();
+  await connection.click({button:"right"});
+  await button("Disconnect JDBC").click();
+  await confirm.getByRole("button",{name:"Roll back and disconnect"}).click();
+  await expect(pending).toBeHidden();
+  await button("Connect").click();
+  await expect(timeout).toHaveValue("5");
+  await expect(button("Switch to manual commit")).toBeEnabled();
   errors.assertClean("JDBC editor session");
 });

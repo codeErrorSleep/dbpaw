@@ -117,7 +117,15 @@ async fn ensure_connection_with_db_inner(
         }
     }
 
-    state.pool_manager.connect(&key, &form).await
+    let seconds = if form.driver == "jdbc" {
+        db.jdbc_timeout(id).await?
+    } else {
+        0
+    };
+    state
+        .pool_manager
+        .connect_with_timeout_setting(&key, &form, seconds)
+        .await
 }
 
 async fn execute_with_retry_core<T, E, Ensure, EnsureFut, Remove, RemoveFut, Task, TaskFut>(

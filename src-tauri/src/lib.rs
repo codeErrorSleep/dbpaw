@@ -35,7 +35,11 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .on_menu_event(|app, event| {
-            if event.id() == "settings" {
+            if event.id() == "quit_dbpaw" {
+                if !jdbc_exit::prompt(app) {
+                    app.exit(0);
+                }
+            } else if event.id() == "settings" {
                 let _ = app.emit("open-settings", ());
             } else if event.id() == "debug_reload" {
                 if let Some(window) = app.get_webview_window("main") {
@@ -96,7 +100,14 @@ pub fn run() {
                     let hide = PredefinedMenuItem::hide(&handle, None)?;
                     let hide_others = PredefinedMenuItem::hide_others(&handle, None)?;
                     let show_all = PredefinedMenuItem::show_all(&handle, None)?;
-                    let quit = PredefinedMenuItem::quit(&handle, None)?;
+                    // Route Cmd+Q through the same guard as main window close.
+                    let quit = MenuItem::with_id(
+                        &handle,
+                        "quit_dbpaw",
+                        "Quit DbPaw",
+                        true,
+                        Some("CmdOrCtrl+Q"),
+                    )?;
 
                     app_menu.append(&about)?;
                     app_menu.append(&separator)?;
@@ -318,6 +329,7 @@ pub fn run() {
             commands::jdbc::jdbc_set_mirror,
             commands::jdbc::jdbc_download,
             commands::jdbc::jdbc_uninstall,
+            jdbc_exit::jdbc_prepare_update,
             commands::jdbc::jdbc_session,
             commands::jdbc::jdbc_disconnect,
             commands::jdbc::jdbc_install_runtime,
@@ -333,6 +345,20 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| match event {
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == "main" => {
+            if jdbc_exit::prompt(app_handle) {
+                api.prevent_close();
+            }
+        }
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            if jdbc_exit::prompt(app_handle) {
+                api.prevent_exit();
+            }
+        }
         tauri::RunEvent::Exit => {
             let _ = app_handle.save_window_state(StateFlags::all());
             let state = app_handle.state::<AppState>();
@@ -357,6 +383,7 @@ pub mod db;
 pub use dbpaw_core::error;
 pub mod events;
 pub mod import;
+mod jdbc_exit;
 pub mod log;
 pub mod mcp;
 pub use dbpaw_core::models;

@@ -16,6 +16,7 @@ export const jdbcApi = {
     setMirror: (url: string) => invoke(COMMANDS.JDBC_SET_MIRROR, { url }),
     session: (id: number, action: import("../types/jdbc").JdbcSessionAction) =>
       invoke(COMMANDS.JDBC_SESSION, { id, action }),
+    prepareUpdate: (restart: boolean) => invoke(COMMANDS.JDBC_PREPARE_UPDATE, { restart }),
     disconnect: (id: number) => invoke(COMMANDS.JDBC_DISCONNECT, { id }),
     uninstall: (coordinate: string, mirror: string) =>
       invoke(COMMANDS.JDBC_UNINSTALL, { coordinate, mirror }),
