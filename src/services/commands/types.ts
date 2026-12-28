@@ -101,6 +101,7 @@ export interface CommandMap {
     args: { id: number; action: import("../types/jdbc").JdbcSessionAction };
     return: import("../types/jdbc").JdbcSession | null;
   };
+  jdbc_prepare_update: { args: { restart: boolean }; return: void };
   jdbc_disconnect: { args: { id: number }; return: void };
   jdbc_uninstall: { args: { coordinate: string; mirror: string }; return: void };
   jdbc_download: { args: { coordinate: string; progress: import("../types/jdbc").JdbcProgressSink }; return: string };

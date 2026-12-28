@@ -339,7 +339,7 @@ export async function mockExecuteQuery(
   source?: string,
   queryId?: string,
 ): Promise<QueryExecutionResult> {
-  advanceJdbcRevision(id, (await mockAnalyzeSqlRisk(query)).requiresConfirmation);
+  advanceJdbcRevision(id);
   const executionId = queryId?.trim() || `mock-query-${id}-${Date.now()}`;
   const delayMatch = query.match(/dbpaw-test:delay=(\d+)/i);
   const delayMs = delayMatch ? Number(delayMatch[1]) : 100;

@@ -138,6 +138,7 @@ async fn jdbc_h2_saved_connection_shares_catalog_and_invalidates_sessions() {
     assert!(save_profile(&state, "saved", profile.clone(), true)
         .await
         .is_err());
+    assert!(crate::jdbc_exit::check_update(&state, true).await.is_err());
     let mut pending = state.pool_manager.pending_jdbc().await;
     assert_eq!(pending.len(), 1);
     let (_, driver, revision) = pending.pop().unwrap();
@@ -371,6 +372,12 @@ async fn jdbc_h2_session_controls_timeout_and_disconnect() {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let info = act(Status).await.unwrap().unwrap();
         assert!(info.busy);
+        assert!(act(Timeout {
+            revision: info.revision.clone(),
+            seconds: 9
+        })
+        .await
+        .is_err());
         assert!(act(Manual {
             revision: info.revision
         })

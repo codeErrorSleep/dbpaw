@@ -259,7 +259,7 @@ export function TableView({
   });
 
   const jdbcId = tableContext?.driver === "jdbc" ? tableContext.connectionId : undefined;
-  useJdbcRefresh(jdbcId, hasPendingChanges || !!editingCell, handleRefreshClick);
+  const disconnectedGrid = useJdbcRefresh(jdbcId, data, hasPendingChanges || !!editingCell || isRefreshing || !!isLoading, handleRefreshClick);
 
   // --- Search hook ---
   const {
@@ -426,6 +426,10 @@ export function TableView({
     cancelEdit,
     handleDiscardChanges,
   });
+
+  if (disconnectedGrid && jdbcId != null && !hideHeader) {
+    return <JdbcSessionBar key={jdbcId} id={jdbcId} executing={false} />;
+  }
 
   if (isLoading) {
     return (

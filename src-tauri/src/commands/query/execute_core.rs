@@ -54,7 +54,9 @@ pub(super) async fn execute_query_core(
             let query_clone = guarded_query.clone();
             let query_id_clone = query_id.clone();
             async move {
+                let _guard;
                 if jdbc {
+                    _guard = super::super::jdbc::dispatch_guard(state, id).await?;
                     super::super::jdbc::check_manual_session(state, id, &driver).await?;
                     super::running_queries::begin_dispatch(id, &query_id_clone).await?;
                 }

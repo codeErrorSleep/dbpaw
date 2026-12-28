@@ -230,7 +230,7 @@ impl JdbcDriver {
             .ok_or_else(|| conn_failed_error(&"JDBC session ended"))?;
         if matches!(fields.first(), Some(&"query" | &"edits")) {
             self.session.note_sql();
-            self.controls.begin_work(fields);
+            self.controls.begin_work();
         } else if control && fields[1] != "mode" {
             self.controls.advance();
             if fields[1] == "manual" {

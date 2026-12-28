@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/errors";
+import { invalidateJdbcTables } from "@/lib/jdbc-refresh";
 import { jdbcApi } from "@/services/api/jdbc";
 import { useTranslation } from "react-i18next";
 import {
@@ -222,14 +223,17 @@ export function ConnectionTreeDialogs({
                 onClick={async (event) => {
                   event.preventDefault();
                   setClosing(true);
+                  let rolledBack = false;
                   try {
                     if (pending) {
                       await jdbcApi.jdbc.session(Number(target.id), { kind: "rollback", revision: pending });
+                      rolledBack = true;
                     }
                     await onJdbcDisconnect(target.id);
                   } catch (error) {
                     toast.error(errorMessage(error));
                   } finally {
+                    if (rolledBack) invalidateJdbcTables(Number(target.id));
                     window.dispatchEvent(new Event("dbpaw:jdbc-session-changed"));
                     setClosing(false);
                     setTarget(null);

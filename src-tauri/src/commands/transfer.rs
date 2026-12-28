@@ -238,6 +238,10 @@ async fn export_query_result_core(
         let sql = sql.clone();
         let format = format.clone();
         async move {
+            let _guard;
+            if driver.eq_ignore_ascii_case("jdbc") {
+                _guard = super::jdbc::dispatch_guard(state, id).await?;
+            }
             super::jdbc::check_manual_session(state, id, &db_driver).await?;
             do_query_export(db_driver, output_path, sql, driver, format).await
         }

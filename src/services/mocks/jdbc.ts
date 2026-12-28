@@ -14,9 +14,9 @@ import type {
 const timeouts = new Map<string, number>();
 const sessions = new Map<string, JdbcSession>();
 let revision = 0;
-export function advanceJdbcRevision(id: number, write = true) {
+export function advanceJdbcRevision(id: number) {
   const session = sessions.get(String(id));
-  if (session) sessions.set(String(id), { ...session, pending: session.pending || (!session.autoCommit && write), revision: String(++revision) });
+  if (session) sessions.set(String(id), { ...session, pending: !session.autoCommit, revision: String(++revision) });
 }
 
 const repositories = new Map<string, Map<string, string>>();
@@ -79,6 +79,10 @@ export function handleJdbc(
       if (state) sessions.set(id, state);
       return Promise.resolve(state ?? null);
     }
+    case COMMANDS.JDBC_PREPARE_UPDATE:
+      if ([...sessions.values()].some((s) => s.pending))
+        return Promise.reject(new Error("Uncommitted changes"));
+      return Promise.resolve();
     case COMMANDS.JDBC_DISCONNECT:
       if (id && sessions.get(id)?.pending) return Promise.reject(new Error("Uncommitted changes"));
       if (id) sessions.delete(id);

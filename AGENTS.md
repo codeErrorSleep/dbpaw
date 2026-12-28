@@ -141,6 +141,8 @@ it never happens again.
   (`split_sql_statements`, `first_sql_keyword`). `src-tauri/crates/dbpaw-core/src/db/drivers/mod.rs`
   only re-exports splitter helpers as a compatibility layer. Do not reimplement
   SQL parsing in individual drivers.
+- Keep JDBC timeout updates separate from the connection checkout lock. Holding checkout during SQL prevents explicit disconnect from interrupting an active statement.
+- Track manual JDBC work independently of the SQL risk dialog. Result-producing queries can write through functions or data-modifying CTEs. Guard updater restarts before requesting restart, since they can bypass exit prevention.
 - SQL safety analysis must inspect more than the first keyword:
   `EXPLAIN ANALYZE` can execute an underlying write, and `SELECT ... INTO` can
   write data. Do not classify every `EXPLAIN` or `SELECT` as read-only.

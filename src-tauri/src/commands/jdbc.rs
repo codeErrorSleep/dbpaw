@@ -5,6 +5,25 @@ use tauri::{ipc::Channel, State};
 use crate::db::drivers::DatabaseDriver;
 use std::sync::Arc;
 
+pub(super) async fn dispatch_guard(
+    state: &AppState,
+    id: i64,
+) -> Result<
+    (
+        tokio::sync::RwLockReadGuard<'_, bool>,
+        tokio::sync::OwnedRwLockReadGuard<()>,
+    ),
+    AppError,
+> {
+    let admission = crate::jdbc_exit::admit(state)?;
+    let session = state
+        .dispatch_gate(id)
+        .await
+        .try_read_owned()
+        .map_err(|_| AppError::validation("JDBC connection busy"))?;
+    Ok((admission, session))
+}
+
 pub(super) async fn check_manual_session(
     state: &AppState,
     id: i64,
@@ -93,7 +112,13 @@ async fn session(
         }
         return Err(err);
     }
+    let _dispatch;
     let persistence = if matches!(action, SessionAction::Timeout { .. }) {
+        _dispatch = state
+            .dispatch_gate(id)
+            .await
+            .try_write_owned()
+            .map_err(|_| AppError::validation("JDBC connection busy"))?;
         let db = state
             .local_db
             .lock()
@@ -191,6 +216,7 @@ async fn apply_edits(
     edits: &[dbpaw_core::db::drivers::jdbc::TableEdit],
 ) -> Result<(), AppError> {
     // A queued save must never switch between the manual and isolated writers.
+    let _admission = crate::jdbc_exit::admit(state)?;
     let _checkout = state
         .session_gate(id)
         .await

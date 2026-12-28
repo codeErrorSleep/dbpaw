@@ -65,13 +65,11 @@ impl Controls {
         }
         state.auto_commit = auto;
     }
-    pub fn begin_work(&self, fields: &[&str]) {
+    pub fn begin_work(&self) {
         let mut state = self.0.lock().unwrap();
         state.revision = Uuid::new_v4().to_string();
-        if !state.auto_commit
-            && (fields[0] == "edits"
-                || crate::sql::risk::analyze_sql_risk(fields[1]).requires_confirmation)
-        {
+        // Even a result-producing query can write through a CTE or a function.
+        if !state.auto_commit {
             state.pending = true;
         }
     }
@@ -161,6 +159,7 @@ pub(super) async fn check_transactions(db: &JdbcDriver) {
         .unwrap()
         .data
         .is_empty());
+    assert!(control(Status).await.unwrap().pending);
     sql("INSERT INTO tx_probe VALUES (2)").await.unwrap();
     let revision = control(Status).await.unwrap().revision;
     assert!(!control(Commit { revision }).await.unwrap().auto_commit);

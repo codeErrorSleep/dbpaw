@@ -12,11 +12,13 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
+import { invalidateJdbcTables } from "@/lib/jdbc-refresh";
 import { errorMessage } from "@/lib/errors";
 import { jdbcApi } from "@/services/api/jdbc";
 import type { JdbcSession, JdbcSessionAction } from "@/services/types/jdbc";
 
 type Decision = { kind: "commit" | "rollback" | "auto"; revision: string };
+
 const changed = "dbpaw:jdbc-session-changed";
 
 export function JdbcSessionBar({
@@ -71,7 +73,7 @@ export function JdbcSessionBar({
       setFailed(false);
       setDraft(undefined);
       if (["commit","rollback","auto"].includes(action.kind))
-        window.dispatchEvent(new CustomEvent("dbpaw:jdbc-refresh", { detail: id }));
+        invalidateJdbcTables(id);
       if (action.kind === "commit") toast.success(label("committed"));
       if (action.kind === "rollback") toast.success(label("rolled"));
       if (action.kind === "timeout") toast.success(label("updated"));
