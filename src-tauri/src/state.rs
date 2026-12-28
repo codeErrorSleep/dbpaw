@@ -8,6 +8,9 @@ use tokio::sync::{Mutex, RwLock};
 pub struct AppState {
     pub local_db: Mutex<Option<Arc<LocalDb>>>,
     pub pool_manager: Arc<PoolManager>,
+    /// Manual sessions cannot fall back to auto-commit on a replacement driver.
+    pub(crate) manual_sessions:
+        Mutex<HashMap<i64, std::sync::Weak<dyn crate::db::drivers::DatabaseDriver>>>,
     session_gates: Mutex<HashMap<i64, Arc<RwLock<()>>>>,
     pub redis_cache: Mutex<RedisConnectionCache>,
     pub mcp_process: Mutex<Option<tokio::process::Child>>,
@@ -31,6 +34,7 @@ impl AppState {
     pub fn new() -> Self {
         Self {
             local_db: Mutex::new(None),
+            manual_sessions: Mutex::new(HashMap::new()),
             session_gates: Mutex::new(HashMap::new()),
             pool_manager: Arc::new(PoolManager::new(PoolConfig::default())),
             redis_cache: Mutex::new(RedisConnectionCache::new()),

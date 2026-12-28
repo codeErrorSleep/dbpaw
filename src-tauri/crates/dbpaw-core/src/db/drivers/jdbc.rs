@@ -9,12 +9,14 @@ mod docker_tests;
 mod downloads;
 mod edits;
 pub use edits::TableEdit;
+mod controls;
 pub mod manager;
 #[cfg(test)]
 mod preset_tests;
 mod properties;
 mod repository;
 mod session;
+pub use controls::{SessionAction, SessionInfo};
 mod transport;
 mod tunnel;
 mod uninstall;
@@ -48,6 +50,7 @@ pub struct JdbcDriver {
     child: Mutex<Option<Child>>,
     closing: tokio::sync::watch::Sender<bool>,
     session: session::Health,
+    controls: controls::Controls,
     queries: cancellation::Queries,
     tunnel: Mutex<Option<crate::network::NetworkTunnel>>,
 }
@@ -106,6 +109,7 @@ impl JdbcDriver {
             child: Mutex::new(Some(child)),
             closing: tokio::sync::watch::channel(false).0,
             session: session::Health::default(),
+            controls: Default::default(),
             queries: Default::default(),
             tunnel: Mutex::new(tunnel),
         };
@@ -136,6 +140,7 @@ impl JdbcDriver {
         if !ready {
             return Err(conn_failed_error(&"JDBC initialization failed"));
         }
+        driver.call::<bool>(&["control", "mode", "0", ""]).await?;
         Ok(driver)
     }
 
@@ -200,7 +205,12 @@ impl JdbcDriver {
     ) -> DriverResult<T> {
         // Take ownership during I/O. Dropping a cancelled future also drops the
         // child, so its pending response cannot be read by the next request.
-        let mut slot = if let Some(rx) = request.as_mut() {
+        let control = fields.first() == Some(&"control");
+        let mut slot = if control {
+            self.child
+                .try_lock()
+                .map_err(|_| AppError::validation("JDBC session busy"))?
+        } else if let Some(rx) = request.as_mut() {
             tokio::select! {
                 biased;
                 ack = rx => {
@@ -212,11 +222,20 @@ impl JdbcDriver {
         } else {
             self.child.lock().await
         };
+        if control && fields[1] != "mode" {
+            self.controls.validate(fields[1], fields[3])?;
+        }
         let mut child = slot
             .take()
             .ok_or_else(|| conn_failed_error(&"JDBC session ended"))?;
         if fields.first() == Some(&"query") {
             self.session.note_sql();
+            self.controls.advance();
+        } else if control && fields[1] != "mode" {
+            self.controls.advance();
+            if fields[1] == "manual" {
+                self.session.note_sql();
+            }
         }
         // A disconnected agent cannot be reused. Dropping the owned child
         // interrupts I/O even when the pool no longer exposes query cancellation.
@@ -240,8 +259,24 @@ impl JdbcDriver {
         if let Some(message) = value.get("connectionFailure").and_then(Value::as_str) {
             return Err(conn_failed_error(&format!("JDBC: {message}")));
         }
+        if control {
+            if let Some(auto) = value.as_bool() {
+                self.controls.update(auto, fields);
+                if !auto {
+                    self.session.note_sql();
+                }
+            }
+        }
+        if let Some(auto) = value["jdbcAutoCommit"].as_bool() {
+            self.controls.set_mode(auto);
+        }
         self.session.touch();
         *slot = Some(child);
+        if value.get("timeout").is_some() {
+            return Err(AppError::query_timeout(
+                "JDBC statement timed out. Verify transaction status before retrying.",
+            ));
+        }
         if value["cancelled"] == true {
             return Err(cancellation::cancelled());
         }
@@ -285,6 +320,9 @@ impl DatabaseDriver for JdbcDriver {
         };
         let (_guard, rx) = self.queries.register(id)?;
         self.call_inner(&["query", &sql, id], Some(rx)).await
+    }
+    async fn jdbc_session(&self, action: SessionAction) -> DriverResult<SessionInfo> {
+        self.manage_session(action).await
     }
     fn keep_session_when_idle(&self) -> bool {
         true
@@ -699,6 +737,7 @@ mod tests {
         config.username = Some("sa".into());
         config.password = Some("a\tb\n密".into());
         let db = JdbcDriver::open(&config, dir.path()).await.unwrap();
+        super::controls::check_transactions(&db).await;
         db.test_connection().await.unwrap();
         db.execute_query(
             "CREATE TABLE edit_probe (a BIGINT, b INT, txt VARCHAR(80), PRIMARY KEY(a,b))".into(),

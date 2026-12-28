@@ -12,6 +12,7 @@ import { useSqlEditorForm } from "./hooks/useSqlEditorForm";
 import { useSqlEditorApi } from "./hooks/useSqlEditorApi";
 import { useSqlEditorActions } from "./hooks/useSqlEditorActions";
 import { useSqlResults } from "./hooks/useSqlResults";
+import { JdbcSessionBar } from "./JdbcSessionBar";
 import { SqlToolbar } from "./SqlToolbar";
 import { SqlResultsPanel } from "./SqlResultsPanel";
 import {
@@ -234,6 +235,9 @@ export function SqlEditor({
         }
       />
 
+      {driver === "jdbc" && connectionId != null && (
+        <JdbcSessionBar key={connectionId} id={connectionId} executing={!!isExecuting} />
+      )}
       <div className="flex-1 overflow-hidden">
         <ResizablePanelGroup
           direction="vertical"

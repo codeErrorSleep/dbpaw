@@ -267,3 +267,43 @@ test("disconnect JDBC explicitly and reconnect without deleting the profile", as
   await expect(catalog).toBeVisible();
   errors.assertClean("JDBC disconnect");
 });
+
+test("JDBC editor controls share a session and confirm transaction changes", async ({ page }) => {
+  const errors = collectRuntimeErrors(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "New Connection" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "H2 · JDBC" }).click();
+  await dialog.locator("#name").fill("H2 editor");
+  await dialog.getByRole("button", { name: "Install missing components" }).click();
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const connection = page.getByText("H2 editor", { exact: true }).first();
+  const button = (name:string) => page.getByRole("button", { name, exact:true });
+  await connection.click({button:"right"});
+  await button("New Query").click();
+  await button("Connect").click();
+  await expect(page.getByText("JDBC · Connected")).toBeVisible();
+  const timeout = page.getByRole("spinbutton", {name:"Query timeout (s)"});
+  await timeout.fill("111");
+  await expect(button("Apply")).toBeDisabled();
+  await timeout.fill("5");
+  await button("Apply").click();
+  await expect(button("Apply")).toBeDisabled();
+  await button("Switch to manual commit").click();
+  await expect(button("Commit")).toBeVisible();
+  await connection.click({button:"right"});
+  await button("New Query").click();
+  await expect(timeout).toHaveValue("5");
+  await button("Commit").click();
+  const confirm=page.getByRole("alertdialog");
+  await confirm.getByRole("button",{name:"Cancel"}).click();
+  for (const name of ["Commit","Roll back","Roll back and restore auto-commit"]) {
+    await button(name).click();
+    await expect(confirm).toContainText("every tab");
+    await confirm.getByRole("button",{name:"Confirm"}).click();
+    await expect(confirm).toBeHidden();
+  }
+  await expect(button("Switch to manual commit")).toBeEnabled();
+  errors.assertClean("JDBC editor session");
+});

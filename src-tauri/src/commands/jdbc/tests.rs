@@ -283,3 +283,78 @@ async fn jdbc_h2_session_recovery_before_dispatch_never_replays_sql() {
     assert_eq!(catalog().await.unwrap(), ["RECOVERY"]);
     state.pool_manager.close_all().await;
 }
+
+#[tokio::test]
+#[ignore = "IT_DB=jdbc-h2 with a temporary HOME and H2_JAR"]
+async fn jdbc_h2_session_controls_timeout_and_disconnect() {
+    use SessionAction::*;
+    let (home, form, profile) = fixture("controls");
+    let state = AppState::new();
+    let db = LocalDb::init_with_app_dir(&home.join("controls-local"))
+        .await
+        .unwrap();
+    *state.local_db.lock().await = Some(Arc::new(db));
+    save_profile(&state, "controls", profile, false)
+        .await
+        .unwrap();
+    let id = connection::create_connection_direct(&state, form)
+        .await
+        .unwrap()
+        .id;
+    let act = |action| Box::pin(session(&state, id, action));
+    assert!(act(Status).await.unwrap().is_none());
+    let initial = act(Connect).await.unwrap().unwrap();
+    let first = act(Timeout {
+        revision: initial.revision,
+        seconds: 1,
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(first.timeout_seconds, 1);
+    let run =
+        |sql: &str| query::execute_query_by_id_direct(&state, id, sql.into(), None, None, None);
+    let slow = Box::pin(run("SELECT SUM(X) FROM SYSTEM_RANGE(1, 1000000000)"));
+    let check = async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let info = act(Status).await.unwrap().unwrap();
+        assert!(info.busy);
+        assert!(act(Manual {
+            revision: info.revision
+        })
+        .await
+        .is_err());
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        tokio::join!(slow, check)
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        result.unwrap_err().code(),
+        crate::error::codes::QUERY_TIMEOUT
+    );
+    run("SELECT 'ready' AS LABEL").await.unwrap();
+    let revision = act(Status).await.unwrap().unwrap().revision;
+    let manual = act(Manual { revision }).await.unwrap().unwrap();
+    let key = id.to_string();
+    let driver = state.pool_manager.get_connection(&key).await.unwrap();
+    state.pool_manager.remove_if_current(&key, &driver).await;
+    assert!(act(Commit {
+        revision: manual.revision.clone()
+    })
+    .await
+    .is_err());
+    assert!(act(Status).await.unwrap().is_none());
+    assert!(run("SELECT 'blocked'").await.is_err());
+    assert!(act(Status).await.unwrap().unwrap().lost);
+    let fresh = act(Connect).await.unwrap().unwrap();
+    assert!(fresh.auto_commit);
+    assert_eq!(fresh.timeout_seconds, 0);
+    assert!(act(Rollback {
+        revision: manual.revision
+    })
+    .await
+    .is_err());
+    disconnect(&state, id).await.unwrap();
+}

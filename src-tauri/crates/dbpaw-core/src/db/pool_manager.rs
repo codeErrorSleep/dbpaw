@@ -74,6 +74,14 @@ impl PoolManager {
         &self.config
     }
 
+    /// Passive UI observation must not affect pool usage or idle eviction.
+    pub async fn peek_connection(&self, id: &str) -> Option<Arc<dyn DatabaseDriver>> {
+        let pools = self.pools.read().await;
+        pools
+            .get(resolve_key(&pools, id))
+            .map(|entry| entry.driver.clone())
+    }
+
     /// Get existing connection, update last_used time if it exists
     pub async fn get_connection(&self, id: &str) -> Option<Arc<dyn DatabaseDriver>> {
         let pools = self.pools.read().await;

@@ -1,3 +1,16 @@
+export type JdbcSessionAction =
+  | { kind: "status" | "connect" }
+  | { kind: "manual" | "auto" | "commit" | "rollback"; revision: string }
+  | { kind: "timeout"; revision: string; seconds: number };
+
+export interface JdbcSession {
+  revision: string;
+  autoCommit: boolean;
+  timeoutSeconds: number;
+  busy: boolean;
+  lost: boolean;
+}
+
 export interface JdbcProfile {
   class: string;
   url: string;

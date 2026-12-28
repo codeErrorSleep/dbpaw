@@ -1,6 +1,109 @@
 use crate::{error::AppError, state::AppState};
-use dbpaw_core::db::drivers::jdbc::{manager, Profile};
+use dbpaw_core::db::drivers::jdbc::{manager, Profile, SessionAction, SessionInfo};
 use tauri::{ipc::Channel, State};
+
+use crate::db::drivers::DatabaseDriver;
+use std::sync::Arc;
+
+pub(super) async fn check_manual_session(
+    state: &AppState,
+    id: i64,
+    driver: &Arc<dyn DatabaseDriver>,
+) -> Result<(), AppError> {
+    if state
+        .manual_sessions
+        .lock()
+        .await
+        .get(&id)
+        .is_some_and(|original| !original.ptr_eq(&Arc::downgrade(driver)))
+    {
+        return Err(AppError::validation("Manual JDBC session lost. Check transaction status and reconnect in the SQL editor before executing SQL."));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn jdbc_session(
+    state: State<'_, AppState>,
+    id: i64,
+    action: SessionAction,
+) -> Result<Option<SessionInfo>, AppError> {
+    session(&state, id, action).await
+}
+
+async fn session(
+    state: &AppState,
+    id: i64,
+    action: SessionAction,
+) -> Result<Option<SessionInfo>, AppError> {
+    if matches!(action, SessionAction::Connect) {
+        let form = state
+            .local_db
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| AppError::internal("Local DB not initialized"))?;
+        if form.get_connection_by_id(id).await?.db_type != "jdbc" {
+            return Err(AppError::validation("Expected a JDBC connection"));
+        }
+        // Only explicit reconnect may acknowledge a missing manual session.
+        {
+            let _guard = state.session_gate(id).await.write_owned().await;
+            let key = id.to_string();
+            if let Some(current) = state.pool_manager.peek_connection(&key).await {
+                let info = current.jdbc_session(SessionAction::Status).await?;
+                if info.lost {
+                    state.pool_manager.remove_if_current(&key, &current).await;
+                } else if !info.auto_commit || info.busy {
+                    return Ok(Some(info));
+                }
+            }
+            state.manual_sessions.lock().await.remove(&id);
+        }
+        let driver = Box::pin(super::ensure_connection_with_db_from_app_state(
+            state, id, None,
+        ))
+        .await?;
+        return driver.jdbc_session(SessionAction::Status).await.map(Some);
+    }
+    let status = matches!(action, SessionAction::Status);
+    let _guard = if status {
+        None
+    } else {
+        Some(
+            state
+                .session_gate(id)
+                .await
+                .try_write_owned()
+                .map_err(|_| AppError::validation("JDBC connection busy"))?,
+        )
+    };
+    // Observing or finalizing a transaction must never open a new session.
+    let Some(driver) = state.pool_manager.peek_connection(&id.to_string()).await else {
+        if matches!(action, SessionAction::Status) {
+            return Ok(None);
+        }
+        return Err(AppError::validation("JDBC session disconnected"));
+    };
+    if let Err(err) = check_manual_session(state, id, &driver).await {
+        if status {
+            let mut info = driver.jdbc_session(SessionAction::Status).await?;
+            info.lost = true;
+            return Ok(Some(info));
+        }
+        return Err(err);
+    }
+    let info = driver.jdbc_session(action).await?;
+    if !status {
+        let mut pinned = state.manual_sessions.lock().await;
+        if info.auto_commit {
+            pinned.remove(&id);
+        } else {
+            pinned.insert(id, Arc::downgrade(&driver));
+        }
+    }
+    Ok(Some(info))
+}
 
 #[tauri::command]
 pub async fn jdbc_disconnect(state: State<'_, AppState>, id: i64) -> Result<(), AppError> {
@@ -22,6 +125,7 @@ async fn disconnect(state: &AppState, id: i64) -> Result<(), AppError> {
         }
         state.pool_manager.remove_if_current(&key, &driver).await;
     }
+    state.manual_sessions.lock().await.remove(&id);
     Ok(())
 }
 
@@ -49,6 +153,7 @@ async fn apply_edits(
         .get_connection(&id.to_string())
         .await
         .ok_or_else(|| AppError::validation("Reconnect and refresh the table before editing"))?;
+    check_manual_session(state, id, &driver).await?;
     driver.apply_table_edits(schema, table, edits).await
 }
 

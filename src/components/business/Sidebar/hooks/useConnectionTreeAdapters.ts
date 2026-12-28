@@ -166,7 +166,8 @@ export function useConnectionTreeAdapters(options: {
           : "");
       const resolvedDatabaseName = explicitDatabaseName || fallbackDatabaseName;
 
-      if (!resolvedDatabaseName) {
+      // JDBC profiles own the catalog in their URL, even before the tree expands.
+      if (!resolvedDatabaseName && connection.type !== "jdbc") {
         toast.error(t("connection.toast.newQueryNoDatabase"));
         return;
       }
