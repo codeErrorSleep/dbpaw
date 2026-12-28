@@ -201,6 +201,25 @@ async fn jdbc_h2_cancel_active_and_queued_queries() {
     assert!(rows.data.is_empty());
     let rows = execute("SELECT 'ready' AS LABEL", "long").await.unwrap();
     assert_eq!(rows.data[0]["LABEL"], "ready");
+    let running = execute(
+        "SELECT SUM(X) FROM SYSTEM_RANGE(1, 1000000000)",
+        "interrupt",
+    );
+    let stop = async {
+        sleep(Duration::from_millis(250)).await;
+        disconnect(&state, id).await.unwrap();
+    };
+    let (interrupted, ()) = timeout(Duration::from_secs(4), async {
+        tokio::join!(running, stop)
+    })
+    .await
+    .expect("disconnect must interrupt active JDBC I/O");
+    assert!(interrupted.is_err());
+    assert!(state
+        .pool_manager
+        .get_connection(&id.to_string())
+        .await
+        .is_none());
     connection::delete_connection_direct(&state, id)
         .await
         .unwrap();

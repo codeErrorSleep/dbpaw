@@ -46,6 +46,7 @@ pub struct Profile {
 pub struct JdbcDriver {
     dialect: crate::sql::dialect::SqlDialect,
     child: Mutex<Option<Child>>,
+    closing: tokio::sync::watch::Sender<bool>,
     session: session::Health,
     queries: cancellation::Queries,
     tunnel: Mutex<Option<crate::network::NetworkTunnel>>,
@@ -103,6 +104,7 @@ impl JdbcDriver {
         let driver = Self {
             dialect: profile.sql_dialect(),
             child: Mutex::new(Some(child)),
+            closing: tokio::sync::watch::channel(false).0,
             session: session::Health::default(),
             queries: Default::default(),
             tunnel: Mutex::new(tunnel),
@@ -216,11 +218,16 @@ impl JdbcDriver {
         if fields.first() == Some(&"query") {
             self.session.note_sql();
         }
-        let value = timeout(
-            Duration::from_secs(120),
-            Self::exchange(&mut child, fields, request),
-        )
-        .await
+        // A disconnected agent cannot be reused. Dropping the owned child
+        // interrupts I/O even when the pool no longer exposes query cancellation.
+        let mut closing = self.closing.subscribe();
+        let value = tokio::select! {
+            biased;
+            _ = closing.wait_for(|closed| *closed) => {
+                return Err(conn_failed_error(&"JDBC disconnected. Execution status unknown."));
+            }
+            result = timeout(Duration::from_secs(120), Self::exchange(&mut child, fields, request)) => result,
+        }
         .map_err(|_| conn_failed_error(&"JDBC timed out. Execution status unknown."))?
         .map_err(|_| {
             conn_failed_error(&"JDBC agent communication failed. Execution status unknown.")
@@ -466,6 +473,7 @@ impl DatabaseDriver for JdbcDriver {
         Ok(SchemaOverview { tables })
     }
     async fn close(&self) {
+        self.closing.send_replace(true);
         if let Some(mut child) = self.child.lock().await.take() {
             drop(child.stdin.take());
             let _ = timeout(Duration::from_secs(2), child.wait()).await;
