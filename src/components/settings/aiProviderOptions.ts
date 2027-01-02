@@ -61,6 +61,12 @@ export const AI_PROVIDER_OPTIONS: AIProviderPreset[] = [
     baseUrl: "https://openrouter.ai/api/v1",
     model: "anthropic/claude-sonnet-4-6",
   },
+  {
+    type: "aiapi-network",
+    label: "AI API (aiapi.network)",
+    baseUrl: "https://api.aiapi.network/v1",
+    model: "gpt-6.1-terra",
+  },
 ];
 
 export const AI_PROVIDER_OPTIONS_BY_TYPE = AI_PROVIDER_OPTIONS.reduce(
